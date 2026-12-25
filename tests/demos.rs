@@ -7,6 +7,9 @@
 //! nothing beyond it.
 
 use isn::api::{Coordinate, Model, Query, Reading, Request, Severity, Value, respond};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 fn compile(source: &str) -> Model {
@@ -259,4 +262,697 @@ fn collatz_every_start_up_to_the_horizon_reaches_one() {
     });
     let (n, s) = cases.iter().max_by_key(|&(_, s)| *s).unwrap();
     eprintln!("collatz: probe read for 1..={COLLATZ_HORIZON} in {:.2?}; longest: {n} in {s} steps, peak {peak}", start.elapsed());
+}
+
+// ---------------------------------------------------------------------------------------------
+// 3. NASA FRET's finite-state machine requirements, as README V.H monitors
+// ---------------------------------------------------------------------------------------------
+//
+// examples/fret_fsm.isn writes each requirement of FRET's finite-state machine case study as a
+// monitor: a condition stream, and a timing pattern applied to it, which reads 1 wherever the
+// requirement is broken. The tests below compare those monitors with FRET's own formalisation,
+// the past-time formula FRET generates for each requirement, on exhaustive traces. FRET's
+// formula is `H ψ`. Where ψ reads true at a position the monitor must read 0, and where false,
+// 1; and `H ψ` must read true exactly while the monitor has read 0 at every tick so far. Three
+// checks:
+//
+// - conditions: every requirement's condition stream against FRET's condition, on every
+//   letter (one value for each of the requirement's variables). Each condition stream reads
+//   every input at its own tick only, as its text shows, so one tick is all it can see;
+// - timings: every requirement's timing pattern against FRET's formula with the condition
+//   replaced by a single proposition, on every sequence of its values up to a length derived
+//   below; together with the first check, this covers every trace of every length;
+// - end to end: every monitor against FRET's formula, unchanged, on every trace up to a short
+//   length chosen for cost.
+
+/// FRET's formalisation of the requirements of its finite-state machine case study: each
+/// requirement's id, its condition (`post_condition_SMV_pt`), and the past-time formula FRET
+/// generates for the whole requirement (`ptExpanded`), quoted unchanged from
+/// <https://github.com/NASA-SW-VnV/fret/blob/cf0f913cc15c41705e803593297e89cd6056b839/caseStudies/FiniteStateMachine/fsm_reqts_and_vars.json>.
+///
+/// FRET, Formal Requirements Elicitation Tool. Copyright © 2025, United States Government, as
+/// represented by the Administrator of the National Aeronautics and Space Administration. All
+/// rights reserved. Licensed under the Apache License, Version 2.0
+/// (<http://www.apache.org/licenses/LICENSE-2.0>); see LICENSE.pdf at the same commit.
+const FRET_FSM: [(&str, &str, &str); 13] = [
+    ("FSM-001", "((((limits & (! standby)) & (! apfail)) & supported) -> pullup)", "(H ((((limits & (! standby)) & (! apfail)) & supported) -> pullup))"),
+    ("FSM-002", "((standby & (state = ap_transition_state)) -> (STATE = ap_standby_state))", "(H ((standby & (state = ap_transition_state)) -> (STATE = ap_standby_state)))"),
+    ("FSM-003", "((((state = ap_transition_state) & good) & supported) -> (STATE = ap_nominal_state))", "(H ((((state = ap_transition_state) & good) & supported) -> (STATE = ap_nominal_state)))"),
+    ("FSM-004", "(((! good) & (state = ap_nominal_state)) -> (STATE = ap_maneuver_state))", "(H (((! good) & (state = ap_nominal_state)) -> (STATE = ap_maneuver_state)))"),
+    ("FSM-005", "(((state = ap_nominal_state) & standby) -> (STATE = ap_standby_state))", "(H (((state = ap_nominal_state) & standby) -> (STATE = ap_standby_state)))"),
+    ("FSM-006", "((((state = ap_maneuver_state) & standby) & good) -> (STATE = ap_standby_state))", "(H ((O[0,5] (! (Y TRUE))) -> ((((state = ap_maneuver_state) & standby) & good) -> (STATE = ap_standby_state))))"),
+    ("FSM-007", "((((state = ap_maneuver_state) & supported) & good) -> (STATE = ap_transition_state))", "(H ((H (! ((((state = ap_maneuver_state) & supported) & good) -> (STATE = ap_transition_state)))) -> (O[0,4] (! (Y TRUE)))))"),
+    ("FSM-008", "(((state = ap_standby_state) & (! standby)) -> (STATE = ap_transition_state))", "(H (((state = ap_standby_state) & (! standby)) -> (STATE = ap_transition_state)))"),
+    ("FSM-009", "(((state = ap_standby_state) & apfail) -> (STATE = ap_maneuver_state))", "(H (((state = ap_standby_state) & apfail) -> (STATE = ap_maneuver_state)))"),
+    ("FSM-010", "(((senstate = sen_nominal_state) & limits) -> (SENSTATE = sen_fault_state))", "(H (((senstate = sen_nominal_state) & limits) -> (SENSTATE = sen_fault_state)))"),
+    ("FSM-011", "(((senstate = sen_nominal_state) & (! request)) -> (SENSTATE = sen_transition_state))", "(H (((senstate = sen_nominal_state) & (! request)) -> (SENSTATE = sen_transition_state)))"),
+    ("FSM-012", "((((senstate = sen_fault_state) & (! request)) & (! limits)) -> (SENSTATE = sen_transition_state))", "(H ((((senstate = sen_fault_state) & (! request)) & (! limits)) -> (SENSTATE = sen_transition_state)))"),
+    ("FSM-013", "(((senstate = sen_transition_state) & request) -> (SENSTATE = sen_nominal_state))", "(H (((senstate = sen_transition_state) & request) -> (SENSTATE = sen_nominal_state)))"),
+];
+
+/// FRET's internal constants for the case study, from the same file.
+const FRET_CONSTANTS: [(&str, f64); 7] = [
+    ("ap_transition_state", 0.0),
+    ("ap_nominal_state", 1.0),
+    ("ap_maneuver_state", 2.0),
+    ("ap_standby_state", 3.0),
+    ("sen_nominal_state", 0.0),
+    ("sen_transition_state", 1.0),
+    ("sen_fault_state", 2.0),
+];
+
+/// FRET's past-time temporal logic, as the formulas above use it, at position i of a trace:
+/// `Y f` holds when i > 0 and f held at i − 1; `Z f` when i = 0 or f held at i − 1; `H f` when f
+/// held at every position up to i, and `O f` at some; `O[a,b] f` when f held at some position
+/// from max(0, i − b) to i − a. `!`, `&`, `|`, `->` and `=` are as usual.
+#[derive(Clone, Debug)]
+enum Pt {
+    Const(bool),
+    Prop(String),
+    Eq(String, String),
+    Not(Box<Pt>),
+    And(Box<Pt>, Box<Pt>),
+    Or(Box<Pt>, Box<Pt>),
+    Implies(Box<Pt>, Box<Pt>),
+    Y(Box<Pt>),
+    Z(Box<Pt>),
+    H(Box<Pt>),
+    O(Box<Pt>),
+    OBetween(usize, usize, Box<Pt>),
+}
+
+/// Parses a formula in FRET's SMV syntax: `->` binds loosest and to the right, then `|`, `&`,
+/// the prefix operators, and `=`.
+struct PtParser {
+    tokens: Vec<String>,
+    at: usize,
+}
+
+impl PtParser {
+    fn parse(text: &str) -> Pt {
+        let chars: Vec<char> = text.chars().collect();
+        let mut tokens = Vec::new();
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
+            if c.is_whitespace() {
+                i += 1;
+            } else if word(c) {
+                let start = i;
+                while i < chars.len() && word(chars[i]) {
+                    i += 1;
+                }
+                tokens.push(chars[start..i].iter().collect());
+            } else if matches!((c, chars.get(i + 1)), ('-', Some('>')) | ('<', Some('='))) {
+                tokens.push(chars[i..i + 2].iter().collect());
+                i += 2;
+            } else {
+                tokens.push(c.to_string());
+                i += 1;
+            }
+        }
+        let mut parser = PtParser { tokens, at: 0 };
+        let formula = parser.implies();
+        assert_eq!(parser.at, parser.tokens.len(), "{text}: unread tokens");
+        formula
+    }
+
+    fn peek(&self) -> Option<&str> {
+        self.tokens.get(self.at).map(String::as_str)
+    }
+
+    fn next(&mut self) -> String {
+        self.at += 1;
+        self.tokens.get(self.at - 1).cloned().expect("the formula ends early")
+    }
+
+    fn expect(&mut self, token: &str) {
+        assert_eq!(self.next(), token);
+    }
+
+    fn number(&mut self) -> usize {
+        self.next().parse().expect("a whole number")
+    }
+
+    fn implies(&mut self) -> Pt {
+        let lhs = self.or();
+        if self.peek() == Some("->") {
+            self.at += 1;
+            return Pt::Implies(Box::new(lhs), Box::new(self.implies()));
+        }
+        lhs
+    }
+
+    fn or(&mut self) -> Pt {
+        let mut f = self.and();
+        while self.peek() == Some("|") {
+            self.at += 1;
+            f = Pt::Or(Box::new(f), Box::new(self.and()));
+        }
+        f
+    }
+
+    fn and(&mut self) -> Pt {
+        let mut f = self.unary();
+        while self.peek() == Some("&") {
+            self.at += 1;
+            f = Pt::And(Box::new(f), Box::new(self.unary()));
+        }
+        f
+    }
+
+    fn unary(&mut self) -> Pt {
+        let op: fn(Box<Pt>) -> Pt = match self.peek() {
+            Some("!") => Pt::Not,
+            Some("Y") => Pt::Y,
+            Some("Z") => Pt::Z,
+            Some("H") => Pt::H,
+            Some("O") => Pt::O,
+            _ => return self.atom(),
+        };
+        self.at += 1;
+        if matches!(self.tokens[self.at - 1].as_str(), "O") && self.peek() == Some("[") {
+            self.at += 1;
+            let (a, b) = match self.next().as_str() {
+                "<=" => (0, self.number()),
+                "<" => (0, self.number() - 1),
+                a => {
+                    let a = a.parse().expect("a whole number");
+                    self.expect(",");
+                    (a, self.number())
+                }
+            };
+            self.expect("]");
+            return Pt::OBetween(a, b, Box::new(self.unary()));
+        }
+        op(Box::new(self.unary()))
+    }
+
+    fn atom(&mut self) -> Pt {
+        let token = self.next();
+        match token.as_str() {
+            "(" => {
+                let f = self.implies();
+                self.expect(")");
+                f
+            }
+            "TRUE" => Pt::Const(true),
+            "FALSE" => Pt::Const(false),
+            _ if self.peek() == Some("=") => {
+                self.at += 1;
+                Pt::Eq(token, self.next())
+            }
+            _ => Pt::Prop(token),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Term {
+    Number(f64),
+    Variable(usize),
+}
+
+enum Node {
+    Const(bool),
+    Prop(usize),
+    Eq(Term, Term),
+    Not(usize),
+    And(usize, usize),
+    Or(usize, usize),
+    Implies(usize, usize),
+    Y(usize),
+    Z(usize),
+    H(usize),
+    O(usize),
+    OBetween(usize, usize, usize),
+}
+
+/// A formula read one position at a time, as a machine: its state is what its temporal
+/// operators remember of the positions before. Subformulas come before the formulas that
+/// contain them.
+struct PtMonitor {
+    nodes: Vec<Node>,
+    /// The formula's variables, in order of first appearance, and for each, the numbers it is
+    /// compared with, if it is compared with any.
+    variables: Vec<(String, Vec<f64>)>,
+}
+
+/// A value for each of a formula's variables, in the order of `PtMonitor::variables`.
+type Letter = Vec<f64>;
+
+impl PtMonitor {
+    fn new(formula: &Pt) -> PtMonitor {
+        let mut monitor = PtMonitor { nodes: Vec::new(), variables: Vec::new() };
+        monitor.add(formula);
+        monitor
+    }
+
+    fn variable(&mut self, name: &str) -> usize {
+        match self.variables.iter().position(|(n, _)| n == name) {
+            Some(k) => k,
+            None => {
+                self.variables.push((name.to_string(), Vec::new()));
+                self.variables.len() - 1
+            }
+        }
+    }
+
+    fn term(&mut self, name: &str) -> Term {
+        if let Ok(x) = name.parse() {
+            return Term::Number(x);
+        }
+        match FRET_CONSTANTS.iter().find(|(n, _)| *n == name) {
+            Some(&(_, x)) => Term::Number(x),
+            None => Term::Variable(self.variable(name)),
+        }
+    }
+
+    fn add(&mut self, f: &Pt) -> usize {
+        let node = match f {
+            Pt::Const(b) => Node::Const(*b),
+            Pt::Prop(name) => Node::Prop(self.variable(name)),
+            Pt::Eq(a, b) => {
+                let (a, b) = (self.term(a), self.term(b));
+                match (a, b) {
+                    (Term::Variable(k), Term::Number(x)) | (Term::Number(x), Term::Variable(k)) => self.variables[k].1.push(x),
+                    _ => panic!("{f:?}: only a variable compared with a number is expected"),
+                }
+                Node::Eq(a, b)
+            }
+            Pt::Not(a) => Node::Not(self.add(a)),
+            Pt::And(a, b) => Node::And(self.add(a), self.add(b)),
+            Pt::Or(a, b) => Node::Or(self.add(a), self.add(b)),
+            Pt::Implies(a, b) => Node::Implies(self.add(a), self.add(b)),
+            Pt::Y(a) => Node::Y(self.add(a)),
+            Pt::Z(a) => Node::Z(self.add(a)),
+            Pt::H(a) => Node::H(self.add(a)),
+            Pt::O(a) => Node::O(self.add(a)),
+            Pt::OBetween(lo, hi, a) => {
+                assert!(lo <= hi && *hi < 64, "{f:?}");
+                Node::OBetween(*lo, *hi, self.add(a))
+            }
+        };
+        self.nodes.push(node);
+        self.nodes.len() - 1
+    }
+
+    fn names(&self) -> Vec<&str> {
+        self.variables.iter().map(|(n, _)| n.as_str()).collect()
+    }
+
+    /// The state before the first position: whether a position has been read, then one word
+    /// per subformula.
+    fn start(&self) -> Vec<u64> {
+        vec![0; self.nodes.len() + 1]
+    }
+
+    /// The formula's value at the next position, which reads `letter`, and the state after it.
+    /// `Y` and `Z` remember their operand's last value; `H` and `O` their own; `O[a,b]` its
+    /// operand's values at the last b positions, one bit each.
+    fn step(&self, state: &[u64], letter: &[f64]) -> (bool, Vec<u64>) {
+        let started = state[0] == 1;
+        let term = |t: Term| match t {
+            Term::Number(x) => x,
+            Term::Variable(k) => letter[k],
+        };
+        let mut value = vec![false; self.nodes.len()];
+        let mut next = vec![0; self.nodes.len() + 1];
+        next[0] = 1;
+        for (k, node) in self.nodes.iter().enumerate() {
+            let memory = state[k + 1];
+            value[k] = match *node {
+                Node::Const(b) => b,
+                Node::Prop(v) => letter[v] != 0.0,
+                Node::Eq(a, b) => term(a) == term(b),
+                Node::Not(a) => !value[a],
+                Node::And(a, b) => value[a] && value[b],
+                Node::Or(a, b) => value[a] || value[b],
+                Node::Implies(a, b) => !value[a] || value[b],
+                Node::Y(_) => started && memory == 1,
+                Node::Z(_) => !started || memory == 1,
+                Node::H(a) => value[a] && (!started || memory == 1),
+                Node::O(a) => value[a] || (started && memory == 1),
+                Node::OBetween(lo, hi, a) => (lo == 0 && value[a]) || (lo.max(1)..=hi).any(|d| memory >> (d - 1) & 1 == 1),
+            };
+            next[k + 1] = match *node {
+                Node::Y(a) | Node::Z(a) => value[a] as u64,
+                Node::H(_) | Node::O(_) => value[k] as u64,
+                Node::OBetween(_, hi, a) => ((memory << 1) | value[a] as u64) & ((1 << hi) - 1),
+                _ => 0,
+            };
+        }
+        (value[self.nodes.len() - 1], next)
+    }
+
+    /// The formula's value at each position of `trace`.
+    fn run(&self, trace: &[&Letter]) -> Vec<bool> {
+        let mut state = self.start();
+        trace
+            .iter()
+            .map(|letter| {
+                let (value, next) = self.step(&state, letter);
+                state = next;
+                value
+            })
+            .collect()
+    }
+
+    /// The number of states of the smallest machine that reads one letter of `alphabet` per
+    /// position and gives the formula's value there: the states reachable from the start, merged
+    /// by Moore's partition refinement.
+    fn minimal_states(&self, alphabet: &[Letter]) -> usize {
+        let mut states = vec![self.start()];
+        let mut index = HashMap::from([(self.start(), 0)]);
+        let mut table: Vec<Vec<(bool, usize)>> = Vec::new();
+        while table.len() < states.len() {
+            let current = states[table.len()].clone();
+            let mut row = Vec::new();
+            for letter in alphabet {
+                let (value, next) = self.step(&current, letter);
+                let target = *index.entry(next.clone()).or_insert_with(|| {
+                    states.push(next);
+                    states.len() - 1
+                });
+                row.push((value, target));
+            }
+            table.push(row);
+        }
+        let mut class = vec![0; states.len()];
+        let mut count = 1;
+        loop {
+            let mut ids = HashMap::new();
+            let refined: Vec<usize> = (0..states.len())
+                .map(|s| {
+                    let signature = (class[s], table[s].iter().map(|&(v, t)| (v, class[t])).collect::<Vec<_>>());
+                    let id = ids.len();
+                    *ids.entry(signature).or_insert(id)
+                })
+                .collect();
+            if ids.len() == count {
+                return count;
+            }
+            (class, count) = (refined, ids.len());
+        }
+    }
+}
+
+/// Every letter over the variables of `monitor`: 0 and 1 for a boolean, and for a variable
+/// compared with numbers, each of those numbers, the least whole number ≥ 0 that is none of
+/// them, and `extra`. The formulas only compare such a variable with numbers, so the numbers it
+/// is not compared with are one class, and FRET's verdict is the same on any of them.
+fn alphabet(monitor: &PtMonitor, extra: &[f64]) -> Vec<Letter> {
+    let domains: Vec<Vec<f64>> = monitor
+        .variables
+        .iter()
+        .map(|(_, compared)| {
+            if compared.is_empty() {
+                return vec![0.0, 1.0];
+            }
+            let mut values = compared.clone();
+            values.sort_by(f64::total_cmp);
+            values.dedup();
+            let other = (0..).map(|n| n as f64).find(|n| !compared.contains(n)).unwrap();
+            values.push(other);
+            values.extend(extra.iter().filter(|x| !compared.contains(*x)));
+            values
+        })
+        .collect();
+    let mut letters = vec![Vec::new()];
+    for domain in &domains {
+        letters = letters.iter().flat_map(|l| domain.iter().map(move |&x| [l.clone(), vec![x]].concat())).collect();
+    }
+    letters
+}
+
+/// The traces of length `length` over `letters`, in the order of a counter in base
+/// `letters.len()`; `index` selects one.
+fn trace(letters: &[Letter], length: usize, mut index: usize) -> Vec<&Letter> {
+    let mut trace = Vec::with_capacity(length);
+    for _ in 0..length {
+        trace.push(&letters[index % letters.len()]);
+        index /= letters.len();
+    }
+    trace
+}
+
+/// A trace as ISN lists, one stream per variable, with the variable's value at whole ticks
+/// from 0: the inputs that examples/fret_fsm.isn leaves free.
+fn isn_trace(names: &[&str], trace: &[&Letter]) -> String {
+    let mut text = String::new();
+    for (k, name) in names.iter().enumerate() {
+        text += &format!("\n{name}() {{\n");
+        for (tick, letter) in trace.iter().enumerate() {
+            text += &format!("    [{tick}ₜ] : {},\n", letter[k]);
+        }
+        text += "}\n";
+    }
+    text
+}
+
+fn show_trace(names: &[&str], trace: &[&Letter]) -> String {
+    let letters: Vec<String> = trace
+        .iter()
+        .map(|l| names.iter().zip(l.iter()).map(|(n, x)| format!("{n}={x}")).collect::<Vec<_>>().join(" "))
+        .collect();
+    letters.join("; ")
+}
+
+/// A reading of 0 or 1, as false or true.
+fn bit(reading: &Reading) -> Option<bool> {
+    match key(reading) {
+        Some("0") => Some(false),
+        Some("1") => Some(true),
+        _ => None,
+    }
+}
+
+/// Runs `check` on every index below `count`, on every core, and collects what it reports.
+fn on_every_core(count: usize, check: impl Fn(usize) -> Option<String> + Sync) -> Vec<String> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let next = AtomicUsize::new(0);
+    let found = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    if k >= count {
+                        break;
+                    }
+                    if let Some(report) = check(k) {
+                        found.lock().unwrap().push(report);
+                    }
+                }
+            });
+        }
+    });
+    found.into_inner().unwrap()
+}
+
+/// Fails with the first disagreements, if there are any.
+fn no_disagreements(what: &str, found: Vec<String>) {
+    let shown: Vec<&String> = found.iter().take(20).collect();
+    assert!(found.is_empty(), "{what}: {} disagreements, the first:\n{shown:#?}", found.len());
+}
+
+const FRET_EXAMPLE: &str = include_str!("../examples/fret_fsm.isn");
+
+/// The ISN name of a FRET requirement: FSM-006 is `fsm_006`.
+fn isn_name(id: &str) -> String {
+    id.to_lowercase().replace('-', "_")
+}
+
+/// The right-hand side of the monitor `name` in examples/fret_fsm.isn, which must apply a
+/// timing pattern to the requirement's condition stream, and the pattern and its duration:
+/// `always(name_condition)`, or `for_ticks(name_condition, nₜ)` or
+/// `within_ticks(name_condition, nₜ)`.
+fn isn_monitor(name: &str) -> (String, String, Option<usize>) {
+    let prefix = format!("{name}: ");
+    let line = FRET_EXAMPLE.lines().find(|l| l.starts_with(&prefix)).unwrap_or_else(|| panic!("no monitor {name}"));
+    let rhs = line[prefix.len()..].trim().to_string();
+    let (pattern, args) = rhs.strip_suffix(')').and_then(|r| r.split_once('(')).expect("a pattern applied to a condition");
+    let args: Vec<&str> = args.split(", ").collect();
+    assert_eq!(args[0], format!("{name}_condition"), "{line}");
+    let duration = args.get(1).map(|n| n.strip_suffix('ₜ').and_then(|n| n.parse().ok()).expect("a whole duration"));
+    assert!(matches!((pattern, args.len()), ("always", 1) | ("for_ticks" | "within_ticks", 2)), "{line}");
+    (rhs.clone(), pattern.to_string(), duration)
+}
+
+/// The number of states of a timing pattern of examples/fret_fsm.isn, seen as a machine that
+/// reads the condition at each tick and gives the monitor's reading there. It is read off the
+/// ISN text, not measured: each pattern reads the condition only at the tick and before it, and
+/// - `always(r)` reads `not(r(t))` from 0 on, so it depends on the tick's condition alone:
+///   1 state;
+/// - `for_ticks(r, nₜ)` reads `not(r(t))` at ticks 0 to n and 0 after, so it depends on the
+///   tick's condition and on which of 0, 1, ..., n, or later, the tick is: n + 2 states;
+/// - `within_ticks(r, nₜ)` reads 0 before n, and from n on reads 1 exactly when r has read 0 at
+///   every tick so far, so it depends on whether r has read 1 yet (1 state once it has) and,
+///   until then, on which of 0, 1, ..., n − 1, or later, the tick is: n + 2 states.
+fn isn_pattern_states(pattern: &str, duration: Option<usize>) -> usize {
+    match (pattern, duration) {
+        ("always", None) => 1,
+        ("for_ticks" | "within_ticks", Some(n)) => n + 2,
+        _ => panic!("{pattern}"),
+    }
+}
+
+/// FRET's formula `(H ψ)` as ψ, the formula the monitor's reading at each tick must negate.
+fn under_h(formula: &str) -> Pt {
+    match PtParser::parse(formula) {
+        Pt::H(psi) => *psi,
+        f => panic!("{formula} is not (H ψ): {f:?}"),
+    }
+}
+
+/// Compiles `source`, reads `stream` at ticks 0 to `length` − 1, and returns the readings as
+/// bits, or what was read instead.
+fn read_bits(source: &str, stream: &str, length: usize) -> Result<Vec<bool>, String> {
+    let model = Model::compile(source);
+    let errors: Vec<_> = model.diagnostics().iter().filter(|d| d.severity == Severity::Error).collect();
+    if !errors.is_empty() {
+        return Err(format!("{errors:?}"));
+    }
+    let query = model.query(stream).map_err(|d| format!("{d:?}"))?;
+    (0..length)
+        .map(|tick| {
+            let reading = query.read(&whole(tick as u64), None);
+            bit(&reading).ok_or_else(|| format!("at {tick}: {reading:?}"))
+        })
+        .collect()
+}
+
+/// Compares a monitor's readings with FRET's on one trace: at each tick the monitor must read
+/// 1 exactly where ψ is false, and FRET's formula `H ψ` must be true exactly while the monitor
+/// has read 0 at every tick so far.
+fn compare(readings: &[bool], psi: &[bool], verdicts: &[bool]) -> Option<String> {
+    let mut clean = true;
+    for (tick, (&broken, &holds)) in readings.iter().zip(psi).enumerate() {
+        clean &= !broken;
+        if broken == holds {
+            return Some(format!("at {tick}: monitor {}, ψ {holds}", broken as u8));
+        }
+        if verdicts[tick] != clean {
+            return Some(format!("at {tick}: FRET's formula {}, monitor clean so far: {clean}", verdicts[tick]));
+        }
+    }
+    None
+}
+
+/// Values for the numeric variables in the conditions check besides those `alphabet` always
+/// includes: FRET declares state and senstate as doubles, so a negative and a non-whole value
+/// exercise ISN's `eq` where FRET's verdict is already fixed by the class of its value.
+const FRET_EXTRA_VALUES: [f64; 2] = [-1.0, 2.5];
+
+#[test]
+fn fret_fsm_conditions_agree_with_fret() {
+    compile(FRET_EXAMPLE);
+    for (id, condition, _) in FRET_FSM {
+        let name = isn_name(id);
+        let fret = PtMonitor::new(&PtParser::parse(condition));
+        let letters = alphabet(&fret, &FRET_EXTRA_VALUES);
+        let names = fret.names();
+        let found = on_every_core(letters.len(), |k| {
+            let letter = [&letters[k]];
+            let expected = fret.run(&letter);
+            let source = format!("{FRET_EXAMPLE}{}", isn_trace(&names, &letter));
+            match read_bits(&source, &format!("{name}_condition"), 1) {
+                Ok(read) if read == expected => None,
+                Ok(read) => Some(format!("{id} at {}: ISN {}, FRET {}", show_trace(&names, &letter), read[0], expected[0])),
+                Err(e) => Some(format!("{id} at {}: {e}", show_trace(&names, &letter))),
+            }
+        });
+        no_disagreements(id, found);
+        eprintln!("fret {id}: condition agrees on all {} letters over {names:?}", letters.len());
+    }
+}
+
+#[test]
+fn fret_fsm_timings_agree_with_fret() {
+    let bits: Vec<Letter> = vec![vec![0.0], vec![1.0]];
+    for (id, condition, formula) in FRET_FSM {
+        let name = isn_name(id);
+        // FRET's formula with the condition replaced by one proposition R: the timing alone.
+        assert_eq!(formula.matches(condition).count(), 1, "{id}: the condition appears once in the formula");
+        let timing = formula.replacen(condition, "R", 1);
+        let fret_psi = PtMonitor::new(&under_h(&timing));
+        let fret_whole = PtMonitor::new(&PtParser::parse(&timing));
+        assert_eq!(fret_psi.names(), ["R"], "{id}: {timing}");
+
+        // The bound: two machines with n₁ and n₂ states that give different outputs on some
+        // input give different outputs at the end of one of length at most n₁ + n₂ − 1 (Moore,
+        // 1956: refine the states of the two side by side by their outputs; each round that
+        // changes anything adds a class, there are at most n₁ + n₂ classes, and the first round
+        // already has two if the machines differ at all). FRET's count is computed from its
+        // formula; ISN's is read off the pattern's text (`isn_pattern_states`), which also says
+        // the monitor reads the condition only at the tick and before, so reading every tick
+        // of every sequence of that length covers every shorter sequence too.
+        //
+        // Together with the conditions check, this covers every trace of every length: the
+        // monitor is the pattern applied to the condition stream, which reads one tick's values
+        // only, and FRET's formula is this one with the condition in place of R.
+        let (rhs, pattern, duration) = isn_monitor(&name);
+        let fret_states = fret_psi.minimal_states(&bits);
+        let isn_states = isn_pattern_states(&pattern, duration);
+        let length = fret_states + isn_states - 1;
+
+        assert_eq!(rhs.matches(&format!("{name}_condition")).count(), 1);
+        let check = format!("\ncheck: {}\n", rhs.replace(&format!("{name}_condition"), "bits"));
+        let count = 1 << length;
+        let start = Instant::now();
+        let found = on_every_core(count, |k| {
+            let r = trace(&bits, length, k);
+            let source = format!("{FRET_EXAMPLE}{}{check}", isn_trace(&["bits"], &r));
+            let shown = || show_trace(&["R"], &r);
+            match read_bits(&source, "check", length) {
+                Ok(read) => compare(&read, &fret_psi.run(&r), &fret_whole.run(&r)).map(|e| format!("{id} on {}: {e}", shown())),
+                Err(e) => Some(format!("{id} on {}: {e}", shown())),
+            }
+        });
+        no_disagreements(id, found);
+        eprintln!(
+            "fret {id}: {pattern}, FRET {fret_states} states, ISN {isn_states}: all {count} condition sequences of length {length} agree ({:.2?})",
+            start.elapsed()
+        );
+    }
+}
+
+/// The trace length for the end-to-end check, a test argument chosen for cost: every trace of
+/// length 1 to 3 over each requirement's variables, which for FSM-001's 32 letters is 33,824
+/// traces. It is no bound on its own for FSM-006 and FSM-007, whose timings need 13 ticks;
+/// for those, the two checks above together are the complete one.
+const FRET_TRACE_LENGTH: usize = 3;
+
+#[test]
+fn fret_fsm_monitors_agree_with_fret_on_every_short_trace() {
+    for (id, _, formula) in FRET_FSM {
+        let name = isn_name(id);
+        let fret_psi = PtMonitor::new(&under_h(formula));
+        let fret_whole = PtMonitor::new(&PtParser::parse(formula));
+        let names = fret_whole.names();
+        assert_eq!(fret_psi.names(), names);
+        let letters = alphabet(&fret_whole, &[]);
+        let start = Instant::now();
+        let mut total = 0;
+        for length in 1..=FRET_TRACE_LENGTH {
+            let count = letters.len().pow(length as u32);
+            total += count;
+            let found = on_every_core(count, |k| {
+                let r = trace(&letters, length, k);
+                let source = format!("{FRET_EXAMPLE}{}", isn_trace(&names, &r));
+                let found = match read_bits(&source, &name, length) {
+                    Ok(read) => compare(&read, &fret_psi.run(&r), &fret_whole.run(&r)),
+                    Err(e) => Some(e),
+                };
+                found.map(|e| format!("{id} on {}: {e}", show_trace(&names, &r)))
+            });
+            no_disagreements(id, found);
+        }
+        eprintln!(
+            "fret {id}: all {total} traces of length 1 to {FRET_TRACE_LENGTH} over {} letters agree ({:.2?})",
+            letters.len(),
+            start.elapsed()
+        );
+    }
 }
