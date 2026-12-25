@@ -153,7 +153,8 @@ Design-time harness notes, recorded so they can be checked, not claimed. A bit-p
 - [ ] VISN canvas that follows the scrubber, with edits on the canvas reflected in the source
 - [ ] A persistent trail of choices that can be revisited
 - [ ] Switching the canvas between views, previewed on the canvas itself; only the view chosen is recorded on the trail. The current view is named in the same words on the trail and in the menu. Walking back restores the view, its source revision and its inputs. The choice is kept in a file beside the program, and a shared study carries it
-- [ ] Writing views without typing: copy an existing view, drag a stream onto an edge of the canvas to map it to position, size or colour, bend the axis, give a selected span its own drawing. Every gesture writes VISN shown beside the canvas and is recorded on the trail. A first custom view needs no typing, and the first change to a built-in view makes a named copy
+- [ ] Writing views without typing: four gestures, each writing a construct VISN already has: copy an existing view; drag a stream onto an edge of the canvas to map it to a key such as position, size or colour; draw the axis as a path, whose inverse is the nearest point on it, refused where the path crosses itself; give a selected span its own drawing. Every gesture writes VISN shown beside the canvas and is recorded on the trail. A first custom view needs no typing, and the first change to a built-in view makes a named copy
+- [ ] Comparing two views side by side, sharing one scrubber: pointing at a mark in either half marks it in both and in the source, through the provenance both already carry. Comparing records nothing on the trail
 - [ ] Views read off the interface thread and are cancelled by new input, so a slow view cannot freeze the workbench
 - [ ] Community views: any public GitHub repository with the topic `visn-view` and an open licence. A view is named by owner, repository and path, so there is no central namespace to moderate; GitHub's terms and reporting handle abuse
 - [ ] An index of those repositories, rebuilt on a schedule in `umayl/isn-website` and served from `isn-lang.org`, recording each view's commit, licence, stars, author avatar and `isn check` result. The workbench reads only the index, never the GitHub API
@@ -199,6 +200,5 @@ Lean 4 proofs in `proofs/`, one file per section of README VIII:
 - **Solvers.** `solve` and `integrate` as libraries, labelled approximate where they are.
 - **Readability.** How to test the claim that placement reads faster than conditional logic, and at what scale it stops holding.
 - **Inferring views.** Sketching a picture and inferring the view that draws it needs a space of candidate views and a rule for choosing among them, both picked by hand. Held until that space can be derived.
-- **Gestures.** Which gestures for writing views are standard coordinate transforms, and which would be vocabulary picked by hand.
+- **Gestures.** Whether copy, map to a key, draw the axis and scope a span suffice for the six pictures in III, or a further gesture is needed. Any addition must write an existing construct, not a hand-picked transform.
 - **Reach.** Custom views fit anything measured along an ordered axis. Relations without one, such as graphs, org charts and prose, fit poorly.
-- **Comparing views.** Whether two views side by side, sharing one scrubber, earn a place beside the preview the View menu already gives.
