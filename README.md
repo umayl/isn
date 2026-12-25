@@ -1907,7 +1907,7 @@ flowchart LR
 | Project | Holds | Builds on | State |
 | --- | --- | --- | --- |
 | `umayl/isn`, this one | the specification, [grammar](isn.ebnf), reference implementation in Rust, and proofs | nothing | **built:** parser, desugarer, reader, `isn check` and `isn json`<br>**planned:** warnings, hints and info; the queries of [VII.F](#viif-queries) |
-| `umayl/visn` | views written in ISN's own syntax | `isn` | planned |
+| `umayl/visn` | views written in ISN's own syntax | `isn` | **built:** the vocabulary of keys and marks, `visn scene` and the scene format, tested on every example in its documentation<br>**planned:** edits on the drawing that flow back to the text, the built-in views Lanes and Orbit, and drags that write back through known inverses |
 | `umayl/isn-workbench` | an editor and inspector: Flutter over the Rust core | `isn`, `visn` | planned |
 | `umayl/vscode-isn` | the Visual Studio Code extension: highlighting first, then a language server | `isn` | **built:** the TextMate grammar and highlighting, tested on every program in this document<br>**planned:** semantic tokens and hovers from the core, then `isn lsp` over the same boundary as `isn json` |
 | isn-lang.org (in progress) | the site, drafted in `umayl/isn-website`, with the workbench's web build planned at `isn-lang.org/workbench` and VISN at `isn-lang.org/visn` | `isn` | in progress |
@@ -1957,6 +1957,9 @@ The reading is 2, and `from` is its provenance: line 4, the point `[3ₜ] : 2`. 
 A view is an ISN stream whose keys are visual. VISN adds a vocabulary, not syntax:
 
 ```isn
+mint: { r: 0.6, g: 1, b: 0.8 }
+red: { r: 1, g: 0, b: 0 }
+
 ball_view(xₜ) {
     [⇒] : {
         mark: dot,
@@ -1972,11 +1975,13 @@ ball_view(xₜ) {
 
 | at | `ball_view(0ₜ)` |
 | --- | --- |
-| 1 | `{ mark: dot, y: height(1), fill: mint }` |
-| 2 | `{ mark: dot, y: height(2), fill: red }` |
-| 3 | `{ mark: dot, y: height(3), fill: mint }` |
+| 1 | `{ mark: dot, y: height(1), fill: { r: 0.6, g: 1, b: 0.8 } }` |
+| 2 | `{ mark: dot, y: height(2), fill: { r: 1, g: 0, b: 0 } }` |
+| 3 | `{ mark: dot, y: height(3), fill: { r: 0.6, g: 1, b: 0.8 } }` |
 
-The dot turns red for the one instant of impact. Per-key precedence keeps its position and its shape: the point overrides `fill` and nothing else. Until a model binds `height`, it stays a free name, and the view still reads. The planned keys are `mark` (`dot`, `line` or `text`), `x`, `y`, `z`, `size`, `fill` and `text`. A view is read, traced and checked by the same rules as any stream, so a mark that never appears is a declaration that never wins.
+The dot turns red for the one instant of impact. Per-key precedence keeps its position and its shape: the point overrides `fill` and nothing else. Until a model binds `height`, it stays a free name, and the view still reads. `mint` and `red` are ordinary bindings, because VISN knows no colour names: a fill is a block `{ r, g, b }` in sRGB, each channel from 0 to 1, and a fade is a path inside each channel. The keys are `mark` (`dot`, `line` or `text`), `x`, `y`, `z`, `x2`, `y2`, `z2`, `size`, `fill` and `text`. A view is read, traced and checked by the same rules as any stream, so a mark that never appears is a declaration that never wins.
+
+`visn scene`, in [umayl/visn](https://github.com/umayl/visn), reads a view at a coordinate and writes a scene: the marks, each key's number, colour or text, and the line that won it. A renderer draws the scene without knowing ISN. A key the view leaves out, like `x` and `size` here, is recorded as absent and never invented: the ball uses one dimension, and the theme sizes the dot. [docs/scene.md](https://github.com/umayl/visn/blob/main/docs/scene.md) specifies the format, and its tests send every example in it again.
 
 ### XI.C. The workbench
 

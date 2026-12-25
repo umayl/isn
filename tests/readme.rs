@@ -654,11 +654,11 @@ fn xi_a_the_toolchain() {
 
 #[test]
 fn xi_b_visn() {
-    let view = block("ball_view(", "");
+    let view = block("mint:", "ball_view(");
     check(&view, "ball_view(0_t)", &[
-        ("1", "{ mark: dot, y: height(1), fill: mint }"),
-        ("2", "{ mark: dot, y: height(2), fill: red }"),
-        ("3", "{ mark: dot, y: height(3), fill: mint }"),
+        ("1", "{ mark: dot, y: height(1), fill: { r: 0.6, g: 1, b: 0.8 } }"),
+        ("2", "{ mark: dot, y: height(2), fill: { r: 1, g: 0, b: 0 } }"),
+        ("3", "{ mark: dot, y: height(3), fill: { r: 0.6, g: 1, b: 0.8 } }"),
     ]);
 }
 
