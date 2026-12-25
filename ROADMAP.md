@@ -10,7 +10,7 @@ ISN is specified in the [README](README.md), and its grammar in [isn.ebnf](isn.e
 | `umayl/isn` | the specification, the grammar, the reference implementation (a Rust library and command-line tool) and the proofs | nothing |
 | `umayl/visn` | VISN, a visual vocabulary written in ISN's own syntax, and the code that turns a description into a scene | `isn` |
 | `umayl/isn-workbench` | the workbench, a Flutter application for desktop and the web over the Rust cores | `isn`, `visn` |
-| `umayl/vscode-isn` | the Visual Studio Code extension, built after the workbench | `isn` |
+| `umayl/vscode-isn` | the Visual Studio Code extension: the grammar now, the rest after the workbench | `isn` |
 
 An item is checked only when it is implemented **and** a test reproduces the behaviour the specification describes.
 
@@ -153,9 +153,9 @@ Design-time harness notes, recorded so they can be checked, not claimed. A bit-p
 
 ## V. Editor support
 
-Built after the workbench, in `umayl/vscode-isn`. Every colour, squiggle and hover comes from the Rust core, so an editor shows exactly what the workbench shows and never runs a second idea of the language.
+In `umayl/vscode-isn`. The grammar came first; everything after it is built after the workbench. Every squiggle and hover comes from the Rust core, so an editor shows exactly what the workbench shows and never runs a second idea of the language.
 
-- [ ] `isn.tmLanguage.json`: a TextMate grammar for `.isn` (scopes, the arrow, tags, numbers, keywords, comments, both spellings), shared by the extension, the highlighter on `isn-lang.org` and, later, GitHub
+- [x] `isn.tmLanguage.json`: a TextMate grammar for `.isn` (scopes, the arrow, tags, numbers, keywords, comments, both spellings), shared by the extension, the highlighter on `isn-lang.org` and, later, GitHub. Tested by 177 scope assertions and by highlighting every program in the README
 - [x] README code fences marked `isn` instead of `text`, so they highlight as soon as a highlighter knows the language
 - [ ] Extension: highlighting, Unicode display of ASCII source with source offsets kept, and diagnostics and quick fixes from `isn json` ([docs/json.md](docs/json.md))
 - [ ] Language server over the core: semantic tokens that tell streams, anchors, value inputs, free names, block keys and `undefined` apart, and dim entries that never win
