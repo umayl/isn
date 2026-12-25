@@ -140,7 +140,7 @@ Design-time harness notes, recorded so they can be checked, not claimed. A bit-p
 - [ ] Edits on the drawing flow back to the text that placed it
 - [ ] A scene format the workbench can draw without knowing ISN
 - [ ] Built-in views written in VISN, starting with Lanes (each stream on its own row along the axis) and Orbit (the axis bent into a circle); every other view starts as a copy of one of them
-- [ ] Views built from coordinate transforms with known inverses, so dragging a mark through any such view writes back exactly (Orbit inverts by s = hypot(x, y) − r); a drag through a view with no inverse is refused with the reason
+- [ ] Views built from coordinate transforms with known inverses, so dragging a mark through any such view writes back exactly (Orbit inverts by s = hypot(x, y) − r). A drag edits only a literal or binding it identifies uniquely, through a single inverse branch; otherwise it asks which to change or is refused with the reason. Orbit handles a negative radius, more than one turn and a zero turn
 - [ ] Six pictures from other fields, each built from Lanes without new syntax: a piano roll, a Gantt chart, a timing diagram, animation keyframes, a budget and a route profile. One that needs new syntax refutes "VISN adds a vocabulary, not syntax"
 
 ## IV. Workbench
@@ -148,19 +148,19 @@ Design-time harness notes, recorded so they can be checked, not claimed. A bit-p
 - [ ] Rust cores exposed to Flutter through a native library on desktop and WebAssembly on the web
 - [ ] Editor showing ASCII source with Unicode display, keeping source offsets, with diagnostics and quick fixes
 - [ ] Axis timeline: scopes as bars, gaps hatched, a scrubber for *t*
-- [ ] Inspector: the winning declaration for every key, linked to its source, and the upflow tree behind it
-- [ ] Panel of free inputs, bound by sliders or values
+- [ ] Inspector: the winning declaration for every key, linked to its source, and the upflow tree behind it. It tells apart a model with no value, a view that fails, a mark that is drawn but invisible, and a stale drawing
+- [ ] Panel of free inputs, bound by dragging a number or typing a value. A slider appears only where a bound is proven; a range seen in the data is labelled as seen
 - [ ] VISN canvas that follows the scrubber, with edits on the canvas reflected in the source
 - [ ] A persistent trail of choices that can be revisited
-- [ ] Switching the canvas between views, previewed on the canvas itself; only the view chosen is recorded on the trail
-- [ ] Writing views without typing: copy an existing view, drag a stream onto an edge of the canvas to map it to position, size or colour, bend the axis, give a selected span its own drawing. Every gesture writes VISN shown beside the canvas and is recorded on the trail
+- [ ] Switching the canvas between views, previewed on the canvas itself; only the view chosen is recorded on the trail. The current view is named in the same words on the trail and in the menu. Walking back restores the view, its source revision and its inputs. The choice is kept in a file beside the program, and a shared study carries it
+- [ ] Writing views without typing: copy an existing view, drag a stream onto an edge of the canvas to map it to position, size or colour, bend the axis, give a selected span its own drawing. Every gesture writes VISN shown beside the canvas and is recorded on the trail. A first custom view needs no typing, and the first change to a built-in view makes a named copy
 - [ ] Views read off the interface thread and are cancelled by new input, so a slow view cannot freeze the workbench
 - [ ] Community views: any public GitHub repository with the topic `visn-view` and an open licence. A view is named by owner, repository and path, so there is no central namespace to moderate; GitHub's terms and reporting handle abuse
 - [ ] An index of those repositories, rebuilt on a schedule in `umayl/isn-website` and served from `isn-lang.org`, recording each view's commit, licence, stars, author avatar and `isn check` result. The workbench reads only the index, never the GitHub API
-- [ ] Installing a view pins its commit and keeps a copy, so a deleted or rewritten repository breaks nothing; an update is previewed with your own program and recorded on the trail
-- [ ] Publishing from the workbench: GitHub sign-in by device flow creates the repository with the topic and a licence, without touching git
+- [ ] Installing a view pins its commit and keeps a copy, so a deleted or rewritten repository breaks nothing; an update is previewed with your own program and applies only when accepted. Changes to an installed view stay local, and a copy keeps its parent's commit and licence
+- [ ] Publishing from the workbench: GitHub sign-in by device flow creates the repository with the topic and a licence, without touching git. A view counts as published only once GitHub confirms the commit
 - [ ] Authors' GitHub avatars and handles in the view library, on the site's library page and in a view's source header; the trail names authors by handle only
-- [ ] Windows and web builds, published at `isn-lang.org/workbench`
+- [ ] Builds for Windows, macOS, Linux and the web, published at `isn-lang.org/workbench`, usable by touch, by keyboard alone and with the NVDA and VoiceOver screen readers
 
 ## V. Editor support
 
@@ -201,3 +201,4 @@ Lean 4 proofs in `proofs/`, one file per section of README VIII:
 - **Inferring views.** Sketching a picture and inferring the view that draws it needs a space of candidate views and a rule for choosing among them, both picked by hand. Held until that space can be derived.
 - **Gestures.** Which gestures for writing views are standard coordinate transforms, and which would be vocabulary picked by hand.
 - **Reach.** Custom views fit anything measured along an ordered axis. Relations without one, such as graphs, org charts and prose, fit poorly.
+- **Comparing views.** Whether two views side by side, sharing one scrubber, earn a place beside the preview the View menu already gives.
