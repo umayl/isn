@@ -1,0 +1,37 @@
+/* ISN grammar, in W3C EBNF notation (https://www.w3.org/TR/xml/#sec-notation).
+   This file is the source of truth; README section VII.B shows the same text.
+   The lexer maps Unicode aliases to ASCII tokens before parsing.
+   Whitespace and comments may appear between any two tokens. */
+
+file     ::= item*
+item     ::= stream | binding
+stream   ::= NAME params? body
+binding  ::= NAME ':' value
+
+params   ::= '(' ( param ( ',' param )* ','? )? ')'
+param    ::= NAME TAG?
+
+body     ::= '{' ( entry ( ',' entry )* ','? )? '}'
+entry    ::= scope ':' value
+           | NAME ':' value
+           | NAME args
+
+scope    ::= '[' ( sum ( '=>' sum? )? | '=>' sum? ) ']'
+value    ::= sum ( '=>' sum )?
+
+sum      ::= product ( ( '+' | '-' ) product )*
+product  ::= unary ( ( '*' | '/' ) unary )*
+unary    ::= '-' unary | power
+power    ::= postfix ( '^' unary )?
+postfix  ::= primary ( args | TAG )*
+args     ::= '(' ( value ( ',' value )* ','? )? ')'
+primary  ::= NUMBER | NAME | 'inf' | 'undefined' | '(' value ')' | body
+
+NUMBER   ::= DIGIT+ ( '.' DIGIT+ )? ( [eE] [+-]? DIGIT+ )?
+NAME     ::= START ( START | DIGIT )*   /* not 'inf' or 'undefined'; a trailing '_t' is split off as TAG, repeatedly */
+START    ::= [a-zA-Z_] | LETTER
+LETTER   ::= [#xC0-#xD6] | [#xD8-#xF6] | [#xF8-#x24F] | [#x391-#x3A9] | [#x3B1-#x3C9] | [#x410-#x44F]
+             /* Latin-1 and Latin Extended letters, Greek, Cyrillic; may widen to UAX #31 XID_Start */
+DIGIT    ::= [0-9]
+TAG      ::= '_t'
+COMMENT  ::= '//' [^#xA]*               /* provisional */
