@@ -30,6 +30,7 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 
 - [x] Grammar in W3C EBNF: [isn.ebnf](isn.ebnf)
 - [x] A test that README section VII.B shows exactly the text of `isn.ebnf`
+- [ ] `isn.ebnf` agrees with the lexer and the parser, with a test per case. It states the layout rule instead of "whitespace between any two tokens"; it makes a bare `_t` and every `ₜ` a tag, while `_t` inside a name is part of it (`max_temp`), so `aₜb` is an error; it covers superscript powers (`3²`); and a space before a tag is allowed everywhere, as whitespace is free (today `y: x _t` parses but `s(x _t)` is a syntax error)
 - [ ] Lexer for ASCII and Unicode spellings (`=>`/`⇒`, `_t`/`ₜ`, `inf`/`∞`, `*`/`·`, `-`/`−`, `^2`/`²`), with source offsets for every token
 - [ ] Repeated `_t` split off as tags; no name ending in `_t`
 - [ ] Layout rules: a line break ends a top-level binding outside brackets; `(` at the start of a line never begins a call
@@ -50,6 +51,7 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 - [x] Nesting: children read at the parent's coordinate and clipped by its scope
 - [x] Calls, anchors, shifted self-calls and streams passed by name
 - [x] Free names kept as symbols; partial binding
+- [ ] A free name passed to an input that the stream calls stays a symbolic call, as it does when called directly. Today `root() { [⇒] : method(sq, dsq, 1, 0ₜ) }` reads `method(sq, dsq, 1, 0)`, but `root(method)` with the same call on its input is the error `` `method` is a number and cannot be called ``. A number that is known, such as `xs(t)` in README VII.G, stays an error
 - [x] Units as free names: products cancel, bindings convert, unlike sums stay symbolic
 - [x] `undefined` as a declaration that claims its scope by order
 - [x] `[undefinedₜ]` catches a coordinate with no value; `[⇒]` never does
@@ -57,6 +59,7 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 - [x] A value that is only a read passes *no value* through; arithmetic on *no value* is an error naming the gap
 - [x] Paths inside values (`a ⇒ b`, `progress`)
 - [ ] Memoized reads, loop detection at one coordinate, and a host-supplied step budget that reports *unfinished*
+- [ ] The budget counts the work of exact arithmetic as well as steps, so that it bounds time. Each step of exact Newton for √2 doubles the digits: with a budget of 45 steps the read reports *unfinished* in 0.2 s, with 54 in 12.7 s, and with 60 it has not finished after 90 s
 - [x] Six outcomes, as in README VII.D: value, gap, `undefined`, unknown coverage, error, unfinished
 
 ### I.C. Check
@@ -122,13 +125,16 @@ Each of these was explored in a throwaway harness during design. The claims they
 
 ### I.I. Libraries and solvers
 
-The core never solves ([README III.D](README.md#iiid-what-never-finishes), [X](README.md#x-known-limitations)). A solver is an ordinary stream that takes the rate law as an input, as `running` takes a stream; `euler` and `midpoint` written that way already read on the current core.
+The core never solves ([README III.D](README.md#iiid-what-never-finishes), [X](README.md#x-known-limitations)). A solver is an ordinary stream that takes the rate law as an input, as `running` takes a stream; `euler`, `midpoint`, `newton` and `bisect` written that way already read on the current core.
 
 - [ ] `euler` and `midpoint` in the standard library. The step width, and any tolerance, are arguments the caller writes; no solver supplies a default
-- [ ] The solver is chosen in the program: as an input, `simulate(euler, 1/4)`, or as a free name that stays symbolic until bound. A binding from project settings or `--bind` shows on the trail and travels with a shared study; nothing outside the program changes a reading ([README VII.H](README.md#viih-profiles))
+- [ ] `newton` and `bisect` in the standard library, for the same-instant feedback the core rejects. `x: 1 + x/2` is an error; `newton` on its residual `t - (1 + t/2)` reads 2 after one step. On `t·t - 2`, `newton` reaches 1.4142135623730951 in 5 steps and `bisect` over [1, 2] reaches 1.414213562372879 in 40, with the choice of half made by arithmetic on a 0/1 stream. The caller writes the number of steps
+- [ ] `floor` as an exact native, and `snap(x, q) = floor(x/q)·q` in the standard library, so that a solver can stop its fractions from growing. The caller writes the grid `q`; readings stay exact and identical on every platform and under any compiler, with denominators of at most 1/q. Without it, exact Newton for √2 has 200,686 characters after 18 steps (17.8 s), and exact Euler 6,783 after 1,024
+- [ ] The solver is chosen in the program: as an input, `simulate(euler, 1/4)`, or as a free name that stays symbolic until a definition or an import binds it. A binding from project settings or `--bind` shows on the trail and travels with a shared study; nothing outside the program changes a reading ([README VII.H](README.md#viih-profiles))
 - [ ] A solver's readings name it and its step width through provenance (*via `euler`, h = 1/4*). The core reads 2401/4096 exactly and cannot know that the stream approximates a rate law, so the label comes from the call, not from the number
-- [ ] Imports by GitHub owner, repository, path and pinned commit, kept as a local copy, as installed views are. Spans name the file they come from, so provenance and stepping cross the import
-- [ ] Imported code is ISN only. A native solver would bypass provenance, stepping and the diff tests; ISN can do no I/O and the host's step budget bounds it, so an import needs no trust
+- [ ] Imports by GitHub owner, repository, path and pinned commit, kept as a local copy, as installed views are. A project manifest lists them, so ISN gains no import syntax; the manifest travels with a shared study and its imports show on the trail. Spans name the file they come from, so provenance and stepping cross the import
+- [ ] Two imports that define the same stream stack as layers in manifest order ([README VIII.E](README.md#viiie-layers)): the later one wins only where it covers, and the checker warns wherever an import's entries are overridden. Definitions with different inputs are still `defined-twice`, as two definitions in one file are
+- [ ] Imported code is ISN only. A native solver would bypass provenance, stepping and the diff tests. ISN can do no I/O, so once the budget bounds time ([I.B](#ib-read)), an import needs no trust
 - [ ] Solver reads grow linearly with the number of steps. On `main`, forward Euler costs 505 µs a step at 256 steps and 6,201 µs at 4,096, against a steady 13 µs for plain chains: a stream that calls its own input carries every enclosing scope in its memo key
 
 ## II. Benchmarks
@@ -177,13 +183,14 @@ Design-time harness notes, recorded so they can be checked, not claimed. A bit-p
 
 ## V. Editor support
 
-In `umayl/vscode-isn`. The grammar came first; everything after it is built after the workbench. Every squiggle and hover comes from the Rust core, so an editor shows exactly what the workbench shows and never runs a second idea of the language.
+In `umayl/vscode-isn`. The grammar came first. Semantic tokens and hovers come next, in the core's JSON boundary, because the workbench's editor needs exactly them; the language server is a thin layer over the same function. Every squiggle and hover comes from the Rust core, so an editor shows exactly what the workbench shows and never runs a second idea of the language.
 
 - [x] `isn.tmLanguage.json`: a TextMate grammar for `.isn` (scopes, the arrow, tags, numbers, keywords, comments, both spellings), shared by the extension, the highlighter on `isn-lang.org` and, later, GitHub. Tested by 177 scope assertions and by highlighting every program in the README
 - [x] README code fences marked `isn` instead of `text`, so they highlight as soon as a highlighter knows the language
-- [ ] Extension: highlighting, Unicode display of ASCII source with source offsets kept, and diagnostics and quick fixes from `isn json` ([docs/json.md](docs/json.md))
-- [ ] Language server over the core: semantic tokens that tell streams, anchors, value inputs, free names, block keys and `undefined` apart, and dim entries that never win
-- [ ] Hover and navigation: the reading at a coordinate, the line that won it, and go-to on the winning declaration
+- [ ] Semantic tokens in `isn::api::respond`, shared by `isn json`, the workbench's editor and the language server: streams, anchors, value inputs, free names, block keys, `undefined` and shadowed natives told apart where they are used, which a TextMate grammar cannot do, and entries that never win dimmed
+- [ ] Hover and navigation in the same function: the reading at a coordinate, the line that won it, and go-to on the winning declaration
+- [ ] `isn lsp`: translates the Language Server Protocol to `api::respond` and adds nothing of its own, so VS Code, Neovim, Zed and Helix show what `isn check` prints
+- [ ] Extension: highlighting, Unicode display of ASCII source with source offsets kept, and diagnostics and quick fixes through `isn lsp`
 - [ ] GitHub highlighting through Linguist, once `.isn` files meet its usage threshold: about 2,000 files indexed in the past year, spread across many repositories, not counting the author's own
 
 ## VI. Proofs
@@ -209,9 +216,6 @@ Lean 4 proofs in `proofs/`, one file per section of README VIII:
 - **Points-only lists.** They are exempt from the gap and sink warnings. Whether a list that is read between its points deserves a warning of its own.
 - **Units.** `m` for metre collides with `m` for mass. Whether dimension types belong in the core, in the standard library, or nowhere.
 - **List literals.** A shorthand such as `(4, 7, 1)` for a list stream, if hand-written lists prove common. The catch is that `(4)` is already just 4.
-- **Approximate arithmetic.** Only `exp`, `sin`, `cos` and `sqrt` make approximate numbers, and an exact solver's fractions grow with every step: 6,783 characters after 1,024 Euler steps. How a solver asks for floating point without new syntax; a native `approx(x)` is one option.
-- **Names across imports.** Whether two imports that define the same name are an error, or are told apart by the import.
-- **`solve`.** Algebraic loops are errors in the core. Whether a library `solve` for them can be written in ISN, as `euler` integrates a rate law.
 - **Readability.** How to test the claim that placement reads faster than conditional logic, and at what scale it stops holding.
 - **Inferring views.** Sketching a picture and inferring the view that draws it needs a space of candidate views and a rule for choosing among them, both picked by hand. Held until that space can be derived.
 - **Gestures.** Whether copy, map to a key, draw the axis and scope a span suffice for the six pictures in III, or a further gesture is needed. Any addition must write an existing construct, not a hand-picked transform.

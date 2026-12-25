@@ -1909,7 +1909,7 @@ flowchart LR
 | `umayl/isn`, this one | the specification, [grammar](isn.ebnf), reference implementation in Rust, and proofs | nothing | **built:** parser, desugarer, reader, `isn check` and `isn json`<br>**planned:** warnings, hints and info; the queries of [VII.F](#viif-queries) |
 | `umayl/visn` | views written in ISN's own syntax | `isn` | planned |
 | `umayl/isn-workbench` | an editor and inspector: Flutter over the Rust core | `isn`, `visn` | planned |
-| `umayl/vscode-isn` | the Visual Studio Code extension: highlighting first, then a language server | `isn` | **built:** the TextMate grammar and highlighting, tested on every program in this document<br>**planned, after the workbench:** diagnostics, hovers and the language server |
+| `umayl/vscode-isn` | the Visual Studio Code extension: highlighting first, then a language server | `isn` | **built:** the TextMate grammar and highlighting, tested on every program in this document<br>**planned:** semantic tokens and hovers from the core, then `isn lsp` over the same boundary as `isn json` |
 | isn-lang.org (in progress) | the site, drafted in `umayl/isn-website`, with the workbench's web build planned at `isn-lang.org/workbench` and VISN at `isn-lang.org/visn` | `isn` | in progress |
 
 The [roadmap](ROADMAP.md) lists every task, the test that closes it and what is done. An item is checked only when it is implemented and a test reproduces it.
@@ -1992,7 +1992,7 @@ The workbench is planned. It is where the queries in [VII.F](#viif-queries) beco
 
 ### XI.D. Editor support
 
-Editor support lives in `umayl/vscode-isn`. Its TextMate grammar is built: it highlights both spellings, and its tests run it over every program in this document. The isn-lang.org highlighter will use the same grammar, and so can GitHub once `.isn` files are common enough. A grammar sees only tokens, so it cannot tell a free name from an input where they are used, or report an error. The rest comes after the workbench: every squiggle and hover will come from the Rust core through `isn json`, so an editor shows exactly what `isn check` prints and never runs a second idea of the language.
+Editor support lives in `umayl/vscode-isn`. Its TextMate grammar is built: it highlights both spellings, and its tests run it over every program in this document. The isn-lang.org highlighter will use the same grammar, and so can GitHub once `.isn` files are common enough. A grammar sees only tokens, so it cannot tell a free name from an input where they are used, or report an error. The rest comes next. Semantic tokens and hovers go into the core's JSON boundary, which the workbench's editor uses too, and `isn lsp` only translates the Language Server Protocol to that boundary. Every squiggle and hover comes from the Rust core, so an editor shows exactly what `isn check` prints and never runs a second idea of the language.
 
 ### XI.E. Benchmarks
 
