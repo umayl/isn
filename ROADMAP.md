@@ -163,13 +163,15 @@ Design-time harness notes, recorded so they can be checked, not claimed. A bit-p
 
 ## III. VISN
 
-- [ ] Keys `mark` (`dot`, `line`, `text`), `x`, `y`, `z`, `x2`, `y2`, `z2`, `size`, `fill`, `text`
-- [ ] Views as ordinary ISN streams that read the model by calls; an uncovered span draws nothing
-- [ ] Scenes at a coordinate, and families spread over a value input such as `star(k)`
-- [ ] Paths inside values for animated properties
-- [ ] Diagnostics for unknown keys, marks and colours
+In `umayl/visn`. The tests named below are in its `tests/visn.rs` and `tests/scene.rs`.
+
+- [x] Keys `mark` (`dot`, `line`, `text`), `x`, `y`, `z`, `x2`, `y2`, `z2`, `size`, `fill`, `text`. Tested by `every_mark_and_its_keys`
+- [x] Views as ordinary ISN streams that read the model by calls; an uncovered span draws nothing. Tested by `the_readme_view_is_one_dot_that_turns_red_at_impact` and `a_span_no_scope_covers_draws_nothing`
+- [x] Scenes at a coordinate, and families spread over a value input such as `star(k)`. Tested by `a_family_draws_one_mark_per_point_of_the_list`
+- [x] Paths inside values for animated properties. Tested by `a_path_in_a_value_animates_a_key` and `a_fade_goes_one_channel_at_a_time`
+- [x] Diagnostics for unknown keys, marks and colours. Tested by `an_unknown_key_suggests_the_key_one_edit_away`, `an_unknown_mark_is_named_and_not_drawn`, `each_bad_fill_has_its_own_code_and_is_not_drawn` and `a_bad_fill_says_how_to_bind_or_fix_it`
 - [ ] Edits on the drawing flow back to the text that placed it
-- [ ] A scene format the workbench can draw without knowing ISN
+- [x] A scene format the workbench can draw without knowing ISN: [docs/scene.md](https://github.com/umayl/visn/blob/main/docs/scene.md), with the unused-dimension rule and the `position-missing` warning. Tested by `every_scene_in_docs_scene_is_the_real_one`, `every_scene_in_the_readme_is_the_real_one`, `a_scene_uses_the_dimensions_its_marks_write` and `a_mark_without_a_position_the_scene_uses_is_warned_of_and_drawn`
 - [ ] Built-in views written in VISN, starting with Lanes (each stream on its own row along the axis) and Orbit (the axis bent into a circle); every other view starts as a copy of one of them
 - [ ] Views built from coordinate transforms with known inverses, so dragging a mark through any such view writes back exactly (Orbit inverts by s = hypot(x, y) − r). A drag edits only a literal or binding it identifies uniquely, through a single inverse branch; otherwise it asks which to change or is refused with the reason. Orbit handles a negative radius, more than one turn and a zero turn
 - [ ] Six pictures from other fields, each built from Lanes without new syntax: a piano roll, a Gantt chart, a timing diagram, animation keyframes, a budget and a route profile. One that needs new syntax refutes "VISN adds a vocabulary, not syntax"
