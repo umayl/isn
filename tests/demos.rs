@@ -193,3 +193,70 @@ fn two_counters_machine_that_runs() {
     let display = response.display.unwrap_or_default();
     assert!(display.starts_with("unfinished after "), "{display}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// 2. Collatz (README VIII.I, last paragraph)
+// ---------------------------------------------------------------------------------------------
+
+/// The number of steps from `n` to 1, and the largest iterate on the way, computed in Rust;
+/// `None` on overflow.
+fn collatz_steps(mut n: u64) -> Option<(u64, u64)> {
+    let (mut steps, mut peak) = (0, n);
+    while n != 1 {
+        n = if n % 2 == 0 { n / 2 } else { n.checked_mul(3)?.checked_add(1)? };
+        steps += 1;
+        peak = peak.max(n);
+    }
+    Some((steps, peak))
+}
+
+/// The horizon, a test argument: every start from 1 to it is checked. The value is chosen for
+/// cost, to keep the test to seconds in a debug build; it has no other basis. It also keeps
+/// every iterate (the largest, from 703, is 250504) far below 2³², the largest exponent for
+/// which `^` is exact in the reference reader today, which `odd` relies on; every reading is
+/// compared with an exact whole number. Every start beyond the horizon is unchecked here.
+const COLLATZ_HORIZON: u64 = 1000;
+
+/// The budget per read, a test argument and only a guard against a hang: every read below is
+/// expected to finish, and the test fails if one does not.
+const COLLATZ_BUDGET: u64 = 10_000_000;
+
+#[test]
+fn collatz_every_start_up_to_the_horizon_reaches_one() {
+    let model = compile(include_str!("../examples/collatz.isn"));
+    let start = Instant::now();
+    let starts: Vec<u64> = (1..=COLLATZ_HORIZON).collect();
+    let (expected, peaks): (Vec<u64>, Vec<u64>) = starts.iter().map(|&n| collatz_steps(n).expect("no overflow")).unzip();
+    let peak = peaks.iter().max().copied().unwrap_or(0);
+    assert!(peak < 1 << 32, "an iterate reaches {peak}, where `^` in `odd` is not known to be exact");
+    let at: Vec<Coordinate> = starts.iter().map(|&n| whole(n)).collect();
+    let readings = query(&model, "steps").read_many(&at, Some(COLLATZ_BUDGET));
+    for ((n, s), r) in starts.iter().zip(&expected).zip(&readings) {
+        assert_eq!(key(r), Some(s.to_string().as_str()), "steps at {n}: {r:?}");
+    }
+    eprintln!("collatz: steps read for 1..={COLLATZ_HORIZON} in {:.2?}", start.elapsed());
+
+    // The probe of README VIII.I reads 0 one step before the orbit first reaches 1, and no value
+    // at that step.
+    let start = Instant::now();
+    let cases: Vec<(u64, u64)> = starts.iter().copied().zip(expected.iter().copied()).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    std::thread::scope(|scope| {
+        for chunk in cases.chunks(cases.len().div_ceil(threads)) {
+            let model = &model;
+            scope.spawn(move || {
+                for &(n, s) in chunk {
+                    let probe = query(model, &format!("probe({n})"));
+                    let at_s = probe.read(&whole(s), Some(COLLATZ_BUDGET));
+                    assert!(gap(&at_s, "above_one"), "probe({n}) at {s}: {at_s:?}");
+                    if s > 0 {
+                        let before = probe.read(&whole(s - 1), Some(COLLATZ_BUDGET));
+                        assert_eq!(key(&before), Some("0"), "probe({n}) at {}: {before:?}", s - 1);
+                    }
+                }
+            });
+        }
+    });
+    let (n, s) = cases.iter().max_by_key(|&(_, s)| *s).unwrap();
+    eprintln!("collatz: probe read for 1..={COLLATZ_HORIZON} in {:.2?}; longest: {n} in {s} steps, peak {peak}", start.elapsed());
+}
