@@ -1,6 +1,6 @@
 # ISN over JSON
 
-`isn json` reads one request on standard input and writes one response on standard output. The workbench, the VISN renderer, the editor extension and [isn-lang.org](https://isn-lang.org) all speak this shape, and Rust hosts get the same values without JSON through [`isn::api`](../src/api.rs) ([IX](#ix-from-rust)).
+`isn json` reads one request on standard input and writes one response on standard output. The workbench's bridge carries this shape between Flutter and the core ([umayl/isn-workbench](https://github.com/umayl/isn-workbench)); the editor extension and the site at isn-lang.org, both in progress, are to use it too. Rust hosts, such as the VISN renderer, get the same values without JSON through [`isn::api`](../src/api.rs) ([IX](#ix-from-rust)).
 
 Every request below is real, and the response under it is what the reference reader returns. [tests/json.rs](../tests/json.rs) sends each request again and fails if a single field differs, and the Rust example in [IX](#ix-from-rust) runs as a doctest, so this file cannot drift from the implementation.
 
