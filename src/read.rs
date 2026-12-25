@@ -1,7 +1,7 @@
 //! Reading: which entry wins at a coordinate (README VII.D). Values are exact; every value keeps
 //! the line that supplied it; a comparison against a free name splits the reading into cases.
 
-use crate::ast::{BinOp, Body, Entry, Expr, ExprKind, Span};
+use crate::ast::{BinOp, Body, Entry, Expr, ExprKind, Link, Span};
 use crate::desugar::{CScope, Program, RESERVED};
 use crate::diag::Diagnostic;
 use crate::num::Num;
@@ -409,6 +409,47 @@ fn collect(e: &Expr, uses: &mut bool, names: &mut Vec<String>) {
     });
 }
 
+/// The next move of the value reader: a part to read, or a reading and the memo key of the
+/// instance it came from.
+enum Next<'e> {
+    Eval(&'e Expr),
+    Value(Reading, Option<String>),
+}
+
+/// A value waiting for the reading of one of its parts.
+enum Cont<'e> {
+    /// `-x`, with the span of `x`.
+    Neg(Span),
+    /// A chain, read left to right: the span of its first operand, its links, the link whose
+    /// operand is awaited, and the number so far, none before the first operand.
+    Fold { first: Span, links: Links<'e>, i: usize, acc: Option<Poly> },
+    /// A call of a name that is not a stream, and the inputs read so far.
+    Free { span: Span, n: &'e str, args: &'e [Expr], parts: Vec<String> },
+    /// `exp`, `sin`, `cos` or `sqrt`, waiting for its input as a number.
+    Native { span: Span, n: &'e str, part: String },
+    /// A stream with no inputs, waiting for the coordinate at this span.
+    At { span: Span, s: usize, coord: Span },
+    /// A call of a stream, and the inputs read so far.
+    Inputs { span: Span, s: usize, args: &'e [Expr], vals: Vec<Arg> },
+}
+
+/// The links of a chain: those stored flat, or the one of a binary node.
+#[derive(Clone, Copy)]
+enum Links<'e> {
+    Chain(&'e [Link]),
+    Bin(BinOp, &'e Expr, Span),
+}
+
+impl<'e> Links<'e> {
+    /// Link `i`: its operator, its right operand, and the span of the chain up to it.
+    fn get(self, i: usize) -> Option<(BinOp, &'e Expr, Span)> {
+        match self {
+            Links::Chain(links) => links.get(i).map(|l| (l.op, &l.rhs, l.span)),
+            Links::Bin(op, rhs, span) => (i == 0).then_some((op, rhs, span)),
+        }
+    }
+}
+
 fn child_name(e: &Entry) -> Option<&str> {
     match e {
         Entry::Keyed { name, .. } | Entry::Call { name, .. } => Some(&name.name),
@@ -507,72 +548,154 @@ impl<'p> Reader<'p> {
     }
 
     fn eval(&mut self, e: &Expr, f: &Frame) -> R<Reading> {
-        match &e.kind {
-            ExprKind::Num(n) => Ok(Reading::value(Poly::num(n.clone()))),
-            ExprKind::Inf => Ok(Reading::value(Poly::num(Num::PosInf))),
-            ExprKind::Undefined => Ok(Reading::Undefined { from: e.span }),
-            ExprKind::Error | ExprKind::Path(..) => Ok(Reading::error(e.span, "this value did not parse", "")),
-            ExprKind::Paren(x) | ExprKind::Tag(x, _) => self.eval(x, f),
+        Ok(self.run(Next::Eval(e), f, Vec::new())?.0)
+    }
+
+    /// Reads a value from a work list, so that nesting is bounded by memory and not by the stack.
+    /// Every part of the value is read in the same frame. Returns the reading, and the memo key of
+    /// the instance read when the value is a stream call.
+    fn run<'e>(&mut self, mut next: Next<'e>, f: &Frame, mut conts: Vec<Cont<'e>>) -> R<(Reading, Option<String>)> {
+        loop {
+            next = match next {
+                Next::Eval(e) => self.step(e, f, &mut conts)?,
+                Next::Value(r, key) => match conts.pop() {
+                    None => return Ok((r, key)),
+                    Some(k) => self.give(k, r, f, &mut conts)?,
+                },
+            };
+        }
+    }
+
+    /// Starts reading `e`: either its reading, or the part to read first.
+    fn step<'e>(&mut self, e: &'e Expr, f: &Frame, conts: &mut Vec<Cont<'e>>) -> R<Next<'e>> {
+        let r = match &e.kind {
+            ExprKind::Num(n) => Reading::value(Poly::num(n.clone())),
+            ExprKind::Inf => Reading::value(Poly::num(Num::PosInf)),
+            ExprKind::Undefined => Reading::Undefined { from: e.span },
+            ExprKind::Error | ExprKind::Path(..) => Reading::error(e.span, "this value did not parse", ""),
+            ExprKind::Paren(x) | ExprKind::Tag(x, _) => return Ok(Next::Eval(x)),
             ExprKind::Neg(x) => {
-                let r = self.eval(x, f)?;
-                Ok(match self.number(x, r) {
-                    Ok(p) => Reading::value(p.neg()),
-                    Err(r) => r,
-                })
+                conts.push(Cont::Neg(x.span));
+                return Ok(Next::Eval(x));
             }
             ExprKind::Bin(op, a, b) => {
-                let ra = self.eval(a, f)?;
-                let pa = match self.number(a, ra) {
-                    Ok(p) => p,
-                    Err(r) => return Ok(r),
-                };
-                let rb = self.eval(b, f)?;
-                let pb = match self.number(b, rb) {
-                    Ok(p) => p,
-                    Err(r) => return Ok(r),
-                };
-                let out = match op {
-                    BinOp::Add => pa.add(&pb),
-                    BinOp::Sub => pa.sub(&pb),
-                    BinOp::Mul => pa.mul(&pb),
-                    BinOp::Div => pa.div(&pb),
-                    BinOp::Pow => pa.pow(&pb),
-                };
-                Ok(match out {
-                    Ok(p) => Reading::value(p),
-                    Err(SymError::Num(n)) => {
-                        Reading::error(e.span, format!("`{}` has no meaning", self.text(e.span)), "no value").with_note(n.to_string())
-                    }
-                    Err(s) => Reading::error(e.span, s.to_string(), "no value"),
-                })
+                conts.push(Cont::Fold { first: a.span, links: Links::Bin(*op, b, e.span), i: 0, acc: None });
+                return Ok(Next::Eval(a));
             }
-            ExprKind::Name(n) => self.name(e, n, f),
+            ExprKind::Chain(first, links) => {
+                conts.push(Cont::Fold { first: first.span, links: Links::Chain(links), i: 0, acc: None });
+                return Ok(Next::Eval(first));
+            }
+            ExprKind::Name(n) => return self.name(e, n, f, conts),
             ExprKind::Call(callee, args) => {
                 let ExprKind::Name(n) = &callee.kind else {
-                    return Ok(Reading::error(callee.span, "only a name can be called", "not a name"));
+                    return Ok(Next::Value(Reading::error(callee.span, "only a name can be called", "not a name"), None));
                 };
-                Ok(self.call(e.span, n, callee.span, args, f)?.0)
+                return self.call_in(e.span, n, callee.span, args, f, conts);
             }
             ExprKind::Block(body) => {
                 let layer = Layer::Block { idx: f.entry, body, clip: f.clip.clone(), span: e.span };
                 let inst = f.inst.clone();
-                self.merge(&inst, &f.c, &[layer])
+                crate::deep(|| self.merge(&inst, &f.c, &[layer]))?
+            }
+        };
+        Ok(Next::Value(r, None))
+    }
+
+    /// Hands the reading of a part to the value waiting for it.
+    fn give<'e>(&mut self, k: Cont<'e>, r: Reading, f: &Frame, conts: &mut Vec<Cont<'e>>) -> R<Next<'e>> {
+        match k {
+            Cont::Neg(operand) => Ok(Next::Value(
+                match self.number(operand, r) {
+                    Ok(p) => Reading::value(p.neg()),
+                    Err(r) => r,
+                },
+                None,
+            )),
+            Cont::Fold { first, links, i, acc } => {
+                // Left to right, as the tree `((a op b) op c) op …` the chain stands for.
+                let operand = match (&acc, links.get(i)) {
+                    (Some(_), Some((_, rhs, _))) => rhs.span,
+                    _ => first,
+                };
+                let p = match self.number(operand, r) {
+                    Ok(p) => p,
+                    Err(r) => return Ok(Next::Value(r, None)),
+                };
+                let (acc, i) = match acc {
+                    None => (p, 0),
+                    Some(acc) => {
+                        let (op, _, span) = links.get(i).expect("a fold waits for an operand of its chain");
+                        let out = match op {
+                            BinOp::Add => acc.add(&p),
+                            BinOp::Sub => acc.sub(&p),
+                            BinOp::Mul => acc.mul(&p),
+                            BinOp::Div => acc.div(&p),
+                            BinOp::Pow => acc.pow(&p),
+                        };
+                        match out {
+                            Ok(p) => (p, i + 1),
+                            Err(SymError::Num(n)) => {
+                                let r = Reading::error(span, format!("`{}` has no meaning", self.text(span)), "no value").with_note(n.to_string());
+                                return Ok(Next::Value(r, None));
+                            }
+                            Err(s) => return Ok(Next::Value(Reading::error(span, s.to_string(), "no value"), None)),
+                        }
+                    }
+                };
+                match links.get(i) {
+                    Some((_, rhs, _)) => {
+                        conts.push(Cont::Fold { first, links, i, acc: Some(acc) });
+                        Ok(Next::Eval(rhs))
+                    }
+                    None => Ok(Next::Value(Reading::value(acc), None)),
+                }
+            }
+            Cont::Free { span, n, args, mut parts } => {
+                let a = &args[parts.len()];
+                match r {
+                    Reading::Value { value: Value::Sym(p), .. } => parts.push(p.to_string()),
+                    Reading::Value { .. } => {
+                        return Ok(Next::Value(Reading::error(a.span, format!("`{n}` cannot take a block"), "a block"), None));
+                    }
+                    r => return Ok(Next::Value(r, None)),
+                }
+                Ok(self.free(span, n, args, parts, f, conts))
+            }
+            Cont::Native { span, n, part } => Ok(Next::Value(self.native(span, n, &part, r), None)),
+            Cont::At { span, s, coord } => {
+                let c: Coord = match r {
+                    Reading::Value { value: Value::Sym(p), .. } => Ok(p),
+                    Reading::Value { .. } => {
+                        return Ok(Next::Value(Reading::error(coord, "a coordinate must be a number", "a block"), None));
+                    }
+                    r if r.is_no_value() => Err(r),
+                    r => return Ok(Next::Value(r, None)),
+                };
+                self.read_at(span, s, c, f)
+            }
+            Cont::Inputs { span, s, args, mut vals } => {
+                if matches!(r, Reading::Error(_)) {
+                    return Ok(Next::Value(r, None));
+                }
+                vals.push(Arg::Val(r));
+                self.inputs(span, s, args, vals, f, conts)
             }
         }
     }
 
     /// The number inside a reading, or the reading that explains why there is none.
-    fn number(&self, operand: &Expr, r: Reading) -> Result<Poly, Reading> {
+    fn number(&self, operand: Span, r: Reading) -> Result<Poly, Reading> {
         match r {
             Reading::Value { value: Value::Sym(p), .. } => Ok(p),
             Reading::Value { value: Value::Block(_), .. } => Err(Reading::error(
-                operand.span,
-                format!("`{}` is a block, and arithmetic needs a number", self.text(operand.span)),
+                operand,
+                format!("`{}` is a block, and arithmetic needs a number", self.text(operand)),
                 "a block",
             )),
             r if r.is_no_value() => {
                 let why = self.why(&r);
-                Err(Reading::error(operand.span, format!("`{}` has no value here", self.text(operand.span)), "no value")
+                Err(Reading::error(operand, format!("`{}` has no value here", self.text(operand)), "no value")
                     .with_note(why)
                     .with_note("arithmetic on no value is an error; a gap is never treated as zero"))
             }
@@ -593,26 +716,27 @@ impl<'p> Reader<'p> {
         }
     }
 
-    fn name(&mut self, e: &Expr, n: &str, f: &Frame) -> R<Reading> {
+    fn name<'e>(&mut self, e: &Expr, n: &str, f: &Frame, conts: &mut Vec<Cont<'e>>) -> R<Next<'e>> {
         if n == "t" {
-            return Ok(match &f.c {
+            let r = match &f.c {
                 Ok(p) => Reading::value(p.clone()),
                 Err(r) => r.clone(),
-            });
+            };
+            return Ok(Next::Value(r, None));
         }
         if n == "progress" {
-            return self.progress(e, f);
+            return Ok(Next::Value(self.progress(e, f)?, None));
         }
         if let Some(arg) = self.param(f, n) {
             return match arg.clone() {
-                Arg::Val(r) => Ok(r),
-                Arg::Stream(s) => Ok(self.call_stream(e.span, s, &[], f)?.0),
+                Arg::Val(r) => Ok(Next::Value(r, None)),
+                Arg::Stream(s) => self.stream(e.span, s, &[], f, conts),
             };
         }
         if let Some(&s) = self.prog.index.get(n) {
-            return Ok(self.call_stream(e.span, s, &[], f)?.0);
+            return self.stream(e.span, s, &[], f, conts);
         }
-        Ok(Reading::value(self.atom(n)))
+        Ok(Next::Value(Reading::value(self.atom(n)), None))
     }
 
     fn progress(&mut self, e: &Expr, f: &Frame) -> R<Reading> {
@@ -647,8 +771,14 @@ impl<'p> Reader<'p> {
 
     /// A call by name. Returns the reading, and the memo key of the instance read when it was one.
     fn call(&mut self, span: Span, n: &str, name_span: Span, args: &[Expr], f: &Frame) -> R<(Reading, Option<String>)> {
+        let mut conts = Vec::new();
+        let next = self.call_in(span, n, name_span, args, f, &mut conts)?;
+        self.run(next, f, conts)
+    }
+
+    fn call_in<'e>(&mut self, span: Span, n: &'e str, name_span: Span, args: &'e [Expr], f: &Frame, conts: &mut Vec<Cont<'e>>) -> R<Next<'e>> {
         if RESERVED.contains(&n) {
-            return Ok((
+            return Ok(Next::Value(
                 Reading::error(name_span, format!("`{n}` cannot be called"), "parentheses after a name always mean a call")
                     .with_note(format!("to multiply, write `{n}*(…)`")),
                 None,
@@ -656,10 +786,10 @@ impl<'p> Reader<'p> {
         }
         if let Some(arg) = self.param(f, n) {
             return match arg.clone() {
-                Arg::Stream(s) => self.call_stream(span, s, args, f),
+                Arg::Stream(s) => self.stream(span, s, args, f, conts),
                 Arg::Val(_) => {
                     let inner: Vec<&str> = args.iter().map(|a| self.text(a.span)).collect();
-                    Ok((
+                    Ok(Next::Value(
                         Reading::error(span, format!("`{n}` is a number and cannot be called"), "parentheses after a name always mean a call")
                             .with_note(format!("to multiply, write `{n}*({})`", inner.join(", "))),
                         None,
@@ -668,36 +798,36 @@ impl<'p> Reader<'p> {
             };
         }
         if let Some(&s) = self.prog.index.get(n) {
-            return self.call_stream(span, s, args, f);
+            return self.stream(span, s, args, f, conts);
         }
-        let mut parts = Vec::new();
-        for a in args {
+        Ok(self.free(span, n, args, Vec::new(), f, conts))
+    }
+
+    /// A call of a name that is not a stream: its inputs, read one after another, name an atom.
+    fn free<'e>(&mut self, span: Span, n: &'e str, args: &'e [Expr], mut parts: Vec<String>, f: &Frame, conts: &mut Vec<Cont<'e>>) -> Next<'e> {
+        while let Some(a) = args.get(parts.len()) {
             if let ExprKind::Name(m) = &a.kind
                 && (self.prog.index.contains_key(m) || matches!(self.param(f, m), Some(Arg::Stream(_))))
             {
                 parts.push(m.clone());
                 continue;
             }
-            let r = self.eval(a, f)?;
-            match r {
-                Reading::Value { value: Value::Sym(p), .. } => parts.push(p.to_string()),
-                Reading::Value { .. } => {
-                    return Ok((Reading::error(a.span, format!("`{n}` cannot take a block"), "a block"), None));
-                }
-                r => return Ok((r, None)),
-            }
+            conts.push(Cont::Free { span, n, args, parts });
+            return Next::Eval(a);
         }
         if NATIVES.contains(&n) && parts.len() == 1 {
-            return Ok((self.native(span, n, &parts, args, f)?, None));
+            let part = parts.pop().expect("one input");
+            conts.push(Cont::Native { span, n, part });
+            return Next::Eval(&args[0]);
         }
-        Ok((Reading::value(self.atom(&format!("{n}({})", parts.join(", ")))), None))
+        Next::Value(Reading::value(self.atom(&format!("{n}({})", parts.join(", ")))), None)
     }
 
-    /// `exp`, `sin`, `cos` and `sqrt`, approximate, unless a stream of the same name is defined.
-    fn native(&mut self, span: Span, n: &str, parts: &[String], args: &[Expr], f: &Frame) -> R<Reading> {
-        let r = self.eval(&args[0], f)?;
+    /// `exp`, `sin`, `cos` and `sqrt` of the reading `r` of their input, approximate, unless a
+    /// stream of the same name is defined.
+    fn native(&self, span: Span, n: &str, part: &str, r: Reading) -> Reading {
         let Some(x) = r.as_num() else {
-            return Ok(Reading::value(self.atom(&format!("{n}({})", parts[0]))));
+            return Reading::value(self.atom(&format!("{n}({part})")));
         };
         let v = x.to_f64();
         let y = match n {
@@ -706,42 +836,33 @@ impl<'p> Reader<'p> {
             "cos" => v.cos(),
             _ => {
                 if v < 0.0 {
-                    return Ok(Reading::error(span, "the square root of a negative number has no real value", "no value"));
+                    return Reading::error(span, "the square root of a negative number has no real value", "no value");
                 }
                 v.sqrt()
             }
         };
-        Ok(match Num::from_f64(y) {
+        match Num::from_f64(y) {
             Ok(y) => Reading::value(Poly::num(y)),
             Err(e) => Reading::error(span, e.to_string(), "no value"),
-        })
+        }
     }
 
-    fn call_stream(&mut self, span: Span, s: usize, args: &[Expr], f: &Frame) -> R<(Reading, Option<String>)> {
-        let prog = self.prog;
-        let st = &prog.streams[s];
+    /// A read of stream `s`, by name or by a call.
+    fn stream<'e>(&mut self, span: Span, s: usize, args: &'e [Expr], f: &Frame, conts: &mut Vec<Cont<'e>>) -> R<Next<'e>> {
+        let st = &self.prog.streams[s];
         if st.params.is_empty() {
-            let c: Coord = match args {
-                [] => f.c.clone(),
-                [a] => match self.eval(a, f)? {
-                    Reading::Value { value: Value::Sym(p), .. } => Ok(p),
-                    Reading::Value { .. } => {
-                        return Ok((Reading::error(a.span, "a coordinate must be a number", "a block"), None));
-                    }
-                    r if r.is_no_value() => Err(r),
-                    r => return Ok((r, None)),
-                },
-                _ => {
-                    return Ok((
-                        Reading::error(span, format!("`{}` has no inputs, so it is read at one coordinate", st.name), "more than one coordinate")
-                            .with_note(format!("read it as `{}(2_t)`", st.name)),
-                        None,
-                    ));
+            return match args {
+                [] => self.read_at(span, s, f.c.clone(), f),
+                [a] => {
+                    conts.push(Cont::At { span, s, coord: a.span });
+                    Ok(Next::Eval(a))
                 }
+                _ => Ok(Next::Value(
+                    Reading::error(span, format!("`{}` has no inputs, so it is read at one coordinate", st.name), "more than one coordinate")
+                        .with_note(format!("read it as `{}(2_t)`", st.name)),
+                    None,
+                )),
             };
-            let inst = Rc::new(Inst { stream: s, args: Vec::new(), key: st.name.clone() });
-            let (r, key) = self.read_inst(span, &inst, c, None, f)?;
-            return Ok((r, Some(key)));
         }
         if args.len() != st.params.len() {
             let msg = if args.is_empty() {
@@ -749,10 +870,22 @@ impl<'p> Reader<'p> {
             } else {
                 format!("`{}` takes {} inputs, but this call gives {}", st.name, st.params.len(), args.len())
             };
-            return Ok((Reading::error(span, msg, "wrong number of inputs"), None));
+            return Ok(Next::Value(Reading::error(span, msg, "wrong number of inputs"), None));
         }
-        let mut vals = Vec::new();
-        for a in args {
+        self.inputs(span, s, args, Vec::new(), f, conts)
+    }
+
+    /// A stream with no inputs, read at `c`.
+    fn read_at<'e>(&mut self, span: Span, s: usize, c: Coord, f: &Frame) -> R<Next<'e>> {
+        let inst = Rc::new(Inst { stream: s, args: Vec::new(), key: self.prog.streams[s].name.clone() });
+        let (r, key) = self.read_inst(span, &inst, c, None, f)?;
+        Ok(Next::Value(r, Some(key)))
+    }
+
+    /// The inputs of a call of stream `s`, read one after another, then the instance they name.
+    fn inputs<'e>(&mut self, span: Span, s: usize, args: &'e [Expr], mut vals: Vec<Arg>, f: &Frame, conts: &mut Vec<Cont<'e>>) -> R<Next<'e>> {
+        let prog = self.prog;
+        while let Some(a) = args.get(vals.len()) {
             if let ExprKind::Name(m) = &a.kind {
                 match self.param(f, m) {
                     Some(Arg::Stream(t)) => {
@@ -768,12 +901,10 @@ impl<'p> Reader<'p> {
                     _ => {}
                 }
             }
-            let r = self.eval(a, f)?;
-            if matches!(r, Reading::Error(_)) {
-                return Ok((r, None));
-            }
-            vals.push(Arg::Val(r));
+            conts.push(Cont::Inputs { span, s, args, vals });
+            return Ok(Next::Eval(a));
         }
+        let st = &prog.streams[s];
         let key = format!(
             "{}({})",
             st.name,
@@ -787,7 +918,7 @@ impl<'p> Reader<'p> {
         );
         let inst = Rc::new(Inst { stream: s, args: vals, key });
         let (r, key) = self.read_inst(span, &inst, f.c.clone(), f.clip.clone(), f)?;
-        Ok((r, Some(key)))
+        Ok(Next::Value(r, Some(key)))
     }
 
     fn read_inst(&mut self, span: Span, inst: &Rc<Inst>, c: Coord, clip: Clip, f: &Frame) -> R<(Reading, String)> {
