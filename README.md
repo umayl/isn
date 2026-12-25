@@ -116,7 +116,7 @@ signal() {
     [3ₜ] : 2,
 }
 ```
-<sub>Tested by [`ii_b_signal`](tests/readme.rs#L212-L215) · [`ii_b_1_streams_are_passive`](tests/readme.rs#L218-L224) · [`xi_a_the_toolchain`](tests/readme.rs#L622-L653)</sub>
+<sub>Tested by [`ii_b_signal`](tests/readme.rs#L212-L215) · [`ii_b_1_streams_are_passive`](tests/readme.rs#L218-L224) · [`xi_a_the_toolchain`](tests/readme.rs#L632-L663)</sub>
 
 `signal` reads 0 before 0, 1 from 0 to 5, 2 at exactly 3, and 0 again after 5.
 
@@ -1304,7 +1304,7 @@ error: `a/2v` can be read two ways
   |
   = help: write `a/(2*v)` or `(a/2)*v`
 ```
-<sub>Tested by [`vii_g_errors_before_any_read`](tests/readme.rs#L561-L567) · [`xi_a_the_toolchain`](tests/readme.rs#L622-L653)</sub>
+<sub>Tested by [`vii_g_errors_before_any_read`](tests/readme.rs#L561-L567) · [`xi_a_the_toolchain`](tests/readme.rs#L632-L663)</sub>
 
 ```text
 error: `a` is defined twice
@@ -1803,6 +1803,7 @@ probe() {
     [⇒] : gap_at_h(q(t)ₜ),
 }
 ```
+<sub>Tested by [`viii_i_the_two_counter_streams_are_the_ones_the_demos_run`](tests/readme.rs#L622-L629)</sub>
 
 $`Q`$ sums one term per instruction $`i`$:
 
@@ -1928,7 +1929,7 @@ The reference implementation is a Rust library and a command-line tool with two 
 usage: isn check FILE
        isn json < REQUEST
 ```
-<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L622-L653)</sub>
+<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L632-L663)</sub>
 
 | Command | Does | Exits with |
 | --- | --- | --- |
@@ -1940,7 +1941,7 @@ A request holds a program, a value to read and a coordinate to read it at. Here 
 ```json
 {"source": "signal() {\n    [⇒] : 0,\n    [0ₜ ⇒ 5ₜ] : 1,\n    [3ₜ] : 2,\n}\n", "query": "signal", "at": "3"}
 ```
-<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L622-L653)</sub>
+<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L632-L663)</sub>
 
 ```json
 {
@@ -1954,7 +1955,7 @@ A request holds a program, a value to read and a coordinate to read it at. Here 
   "display": "2"
 }
 ```
-<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L622-L653)</sub>
+<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L632-L663)</sub>
 
 The reading is 2, and `from` is its provenance: line 4, the point `[3ₜ] : 2`. A host draws, checks or links back to the source from this alone. [docs/json.md](docs/json.md) specifies every field, every kind of reading and value, the optional `budget` and `outline`, and the Rust API beneath the JSON. Today `diagnostics` holds errors only ([VII.G](#viig-diagnostics)).
 
@@ -1977,7 +1978,7 @@ ball_view(xₜ) {
     },
 }
 ```
-<sub>Tested by [`xi_b_visn`](tests/readme.rs#L656-L663)</sub>
+<sub>Tested by [`xi_b_visn`](tests/readme.rs#L666-L673)</sub>
 
 | at | `ball_view(0ₜ)` |
 | --- | --- |

@@ -619,6 +619,16 @@ fn viii_f_the_merge_needs_both_conditions() {
 }
 
 #[test]
+fn viii_i_the_two_counter_streams_are_the_ones_the_demos_run() {
+    let streams = block("q() {", "gap_at_h");
+    for example in ["two_counters_halts.isn", "two_counters_runs.isn"] {
+        let path = format!("{}/examples/{example}", env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+        assert!(source.contains(&streams), "examples/{example} does not hold README VIII.I's streams verbatim");
+    }
+}
+
+#[test]
 fn xi_a_the_toolchain() {
     let isn = |args: &[&str], stdin: &str| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_isn"))
