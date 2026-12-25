@@ -4,16 +4,24 @@ use isn::diag::{Source, render_all};
 use std::io::Read;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: isn check FILE\n       isn json < REQUEST";
+const USAGE: &str = "usage: isn check FILE\n       isn json < REQUEST\n       isn --help | --version";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["check", path] => check(path),
         ["json"] => json(),
+        ["help" | "--help" | "-h"] => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        ["--version" | "-V"] => {
+            println!("isn {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
         [] | ["check"] => usage(),
         [cmd, ..] if !matches!(*cmd, "check" | "json") => {
-            eprintln!("unknown command `{cmd}`");
+            eprintln!("unknown command `{cmd}`\n{USAGE}");
             ExitCode::from(2)
         }
         _ => usage(),

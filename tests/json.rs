@@ -80,6 +80,18 @@ fn json_skips_a_byte_order_mark_and_refuses_an_unknown_field() {
 }
 
 #[test]
+fn help_and_version_answer_on_stdout() {
+    for flag in ["--help", "-h", "help"] {
+        let out = isn(&[flag], b"");
+        assert_eq!(out.status.code(), Some(0));
+        assert!(String::from_utf8(out.stdout).unwrap().starts_with("usage: isn check FILE"));
+    }
+    let out = isn(&["--version"], b"");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), format!("isn {}", env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
 fn check_reports_errors_found_after_parsing() {
     let path = std::env::temp_dir().join(format!("isn-check-{}.isn", std::process::id()));
     std::fs::write(&path, "x() {\n    [=>] : 1,\n}\nx() {\n    [=>] : 2,\n}\n").unwrap();

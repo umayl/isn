@@ -1928,6 +1928,7 @@ The reference implementation is a Rust library and a command-line tool with two 
 ```text
 usage: isn check FILE
        isn json < REQUEST
+       isn --help | --version
 ```
 <sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L632-L663)</sub>
 
@@ -1935,6 +1936,7 @@ usage: isn check FILE
 | --- | --- | --- |
 | `isn check FILE` | prints every error found before a read, in the format of [VII.G](#viig-diagnostics) | 0 with none, 1 with some, 2 if the file cannot be read |
 | `isn json < REQUEST` | answers one JSON request on standard input with one JSON response on standard output | 0 whenever it answers, even with errors; 2 if the request cannot be read |
+| `isn --help`, `isn --version` | prints the usage above, or the version | 0 |
 
 A request holds a program, a value to read and a coordinate to read it at. Here is `signal` from [II.B](#iib-streams-and-scopes), read at 3:
 
