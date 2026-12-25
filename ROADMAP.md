@@ -214,18 +214,22 @@ In `umayl/vscode-isn`. The grammar came first. Semantic tokens and hovers come n
 
 ## VI. Proofs
 
-Lean 4 proofs in `proofs/`, one file per section of README VIII:
+Lean 4 proofs in [proofs/](proofs/), one file per section of README VIII. A proof item is checked when `lake build` checks it; what each file leaves out is in [proofs/README.md](proofs/README.md):
 
-- [ ] A. Definitions: coordinates, scopes, bodies, winners, prefixes, flattened keys
-- [ ] B. One winner
-- [ ] C. Swapping neighbours
-- [ ] D. Containment
-- [ ] E. Layers
-- [ ] F. Hints preserve readings, with both merge counterexamples
-- [ ] G. Termination of shifted and same-coordinate self-reads; König's lemma for value arguments that change; cycles through several streams excluded
-- [ ] H. Comparisons are exact
-- [ ] I. Two counters
-- [ ] J. Static checks are exact
+- [x] A. Definitions: coordinates, scopes, bodies, winners, prefixes, flattened keys
+- [x] B. One winner
+- [x] C. Swapping neighbours
+- [ ] C. Equal readings in any order for scopes disjoint only within the parent (proved only for winners, and for scopes disjoint outright)
+- [x] D. Containment
+- [x] E. Layers
+- [x] F. Hints preserve readings, with both merge counterexamples
+- [x] G. Termination of shifted and same-coordinate self-reads, for finite starts and coordinates; value arguments that change; cycles through several streams excluded
+- [ ] G. The memo bound on distinct self-reads
+- [x] H. Comparisons are exact
+- [x] I. Two counters: the simulation, and `probe` reads no value exactly when the machine halts
+- [ ] I. The undecidability of two-counter halting (Minsky, 1967), cited but not mechanised
+- [x] J. Static checks are exact: the checks agree for every finite anchor, survive clipping, and are constant on at most 4n + 1 pieces
+- [ ] J. The sort and sweep, and their O(n log n) bound
 
 ## VII. Open questions
 

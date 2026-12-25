@@ -1030,7 +1030,7 @@ It reads exactly like the short form in [I](#i-a-first-stream), at every coordin
 | `[aₜ ⇒ aₜ]` | `[aₜ]` | *a* is not the keyword `undefined`: `[undefinedₜ]` is the catcher of [II.D](#iid-gaps-undefined-and-the-terminal-sink) |
 | a stream whose one entry is `[⇒] : v` | `name: v` | always: this defines the shorthand |
 | `velocity(aₜ, v)` in a block, where `velocity` is `[xₜ ⇒] : v` | `velocity: v` | *a* lies at or before the start of the enclosing scope |
-| `[a ⇒ b] : v`, then `[b ⇒ c] : v` | `[a ⇒ c] : v` | the two are adjacent, and *v* uses neither `progress` nor a read of its own stream at the same coordinate |
+| `[a ⇒ b] : v`, then `[b ⇒ c] : v` | `[a ⇒ c] : v` | the two are adjacent, with *a* ≤ *b* ≤ *c*, and *v* uses neither `progress`, directly or through a call with inputs, nor a read of its own stream at the same coordinate |
 
 [VIII.F](#viiif-hints-preserve-readings) proves each row, and shows that no condition can be dropped. The wrapper row is the subtle one. Inside `[xₜ ⇒ xₜ + 2ₜ]`, `velocity(xₜ + 1ₜ, falling)` reads `{}` at x + 0.5, while `velocity: falling` reads `{ velocity: falling }` there; the hint must not fire, and does not.
 
@@ -1530,7 +1530,7 @@ A profile is a stricter mode for a setting that needs one. It can only reject pr
 
 ## VIII. Formal proofs
 
-These are paper proofs about the specification, not about an implementation. They have not been machine-checked; a Lean 4 version is planned in `proofs/`, mirroring the sections below ([XI.F](#xif-proofs-in-lean)). They cover bodies whose values are either all blocks or all plain values; a body that mixes the two is outside them. Each claim is stated in full, and its proof is folded beneath it.
+These are proofs about the specification, not about an implementation. Each section is mechanised in Lean 4 in [proofs/](proofs/), one file per section, using only Lean's standard axioms ([XI.F](#xif-proofs-in-lean)). The Lean proves less than the paper in places, and each section's **Lean** line says where; [proofs/README.md](proofs/README.md) lists what the model leaves out. The Rust reader is not verified. They cover bodies whose values are either all blocks or all plain values; a body that mixes the two is outside them. Each claim is stated in full, and its proof is folded beneath it.
 
 ### VIII.A. Definitions
 
@@ -1546,6 +1546,8 @@ and does not exist when the set is empty: a gap. The **prefix** before entry $`w
 
 When every value is a block, each key $`k`$ gets a body of its own. $`F_k`$ lists, in entry order, every scope $`T`$ of the child $`k`$ in each $`v_i`$, flattened to $`T \cap S_i \cap P`$ with its value. The block reading at $`c`$ is *no value* when $`w_E(c)`$ does not exist. Otherwise it maps each key $`k`$ for which $`w_{F_k}(c)`$ exists to $`R_{F_k}(c)`$.
 
+**Lean.** [Defs.lean](proofs/IsnProofs/Defs.lean). Inputs are substituted before a read, and the block reading takes the reading of each $`F_k`$ as a parameter.
+
 ### VIII.B. One winner
 
 **Claim.** For every body, parent and coordinate, at most one entry wins. A reading that finishes has exactly one value. A plain value has exactly one supplying line; a block has one per key; a gap has none.
@@ -1558,6 +1560,8 @@ The set $`\lbrace i : c \in S_i \cap P \rbrace`$ is a subset of $`\lbrace 1, \do
 If the reading finishes, its evaluation is a finite tree of reads. Numbers, keywords and free names are fixed, and each value expression is a function of the reads beneath it. By induction on the height of the tree, every read in it has one value. For blocks, apply the same argument to each $`F_k`$. ∎
 
 </details>
+
+**Lean.** [OneWinner.lean](proofs/IsnProofs/OneWinner.lean): `coverSet_empty_or_unique_max`, `Read.det`, `Read.supplier`, `blockRead_one_per_key`, `blockRead_gap`.
 
 ### VIII.C. Swapping neighbours
 
@@ -1589,6 +1593,8 @@ For blocks, the segments that entries $`i`$ and $`i+1`$ contribute to $`F_k`$ li
 
 </details>
 
+**Lean.** [Swap.lean](proofs/IsnProofs/Swap.lean): `swap_same_entry`, `swap_read`, `swap_reads_iff`, `perm_reads_iff`, `swap_blockRead`. Within $`P`$, it proves that the same entries win in any order (`perm_same_entry`), and that a reading is unchanged when no read in it lands in $`O`$ (`swap_read`). Equal readings in any order (`perm_reads_iff`) are proved only for scopes disjoint outright. For blocks, the reading of each key may depend only on the entries covering $`c`$.
+
 ### VIII.D. Containment
 
 **Claim.** A child never has a value outside its parent. At any depth of nesting, a key has a value at $`c`$ only if $`c`$ lies in every enclosing scope.
@@ -1599,6 +1605,8 @@ For blocks, the segments that entries $`i`$ and $`i+1`$ contribute to $`F_k`$ li
 Every scope in $`F_k`$ has the form $`T \cap S_i \cap P \subseteq S_i \cap P`$, so $`w_{F_k}(c)`$ exists only where some $`S_i \cap P`$ covers $`c`$. A child's own block value is read with the parent $`T \cap S_i \cap P`$. By induction on depth, a key at depth $`d`$ has only scopes inside the intersection of its $`d`$ enclosing scopes. ∎
 
 </details>
+
+**Lean.** [Containment.lean](proofs/IsnProofs/Containment.lean): `child_value_inside`, `containment`.
 
 This is the rule behind `late` in [II.E](#iie-nesting), which reads nothing at 3, however long its child would have run.
 
@@ -1620,6 +1628,8 @@ The covering indices of $`E \mathbin{+\!\!+} F`$ are those of $`E`$ together wit
 Concatenation of sequences is associative: $`(E \mathbin{+\!\!+} F) \mathbin{+\!\!+} G`$ and $`E \mathbin{+\!\!+} (F \mathbin{+\!\!+} G)`$ are the same body, so they have the same readings. ∎
 
 </details>
+
+**Lean.** [Layers.lean](proofs/IsnProofs/Layers.lean): `winner_layer`, `layer_same_entry`, `layer_read`, `layers_assoc`, and `flat_winner_layer` for blocks.
 
 ### VIII.F. Hints preserve readings
 
@@ -1704,20 +1714,22 @@ joined() {
 
 **Wrapper.** Let `velocity` be `[xₜ ⇒] : v`, called as `velocity(aₜ, v)` in a block entry with scope $`S`$ inside $`P`$. The call contributes to $`F_{\text{velocity}}`$ the scope $`[a, +\infty] \cap S \cap P`$ with value $`v`$. The shorthand `velocity: v` contributes $`[-\infty, +\infty] \cap S \cap P = S \cap P`$ with the same value. The two are equal exactly when $`S \cap P \subseteq [a, +\infty]`$: when $`a`$ lies at or before the start of $`S \cap P`$, or $`S \cap P`$ is empty. Inside `[xₜ ⇒ xₜ + 2ₜ]`, `velocity(xₜ + 1ₜ, falling)` has $`a = x + 1`$, so at $`x + 0.5`$ the call gives `{}` and the shorthand gives `{ velocity: falling }`.
 
-**Merge.** Replace entries $`i`$ and $`i+1`$, `[a ⇒ b] : v` and `[b ⇒ c] : v`, by one entry `[a ⇒ c] : v` at position $`i`$. Since $`[a, b] \cup [b, c] = [a, c]`$, the merged entry covers exactly what the pair covered. Later entries move up one place but keep their order. So at every coordinate, the winner is the same entry, or the merged entry where one of the pair won.
+**Merge.** Replace entries $`i`$ and $`i+1`$, `[a ⇒ b] : v` and `[b ⇒ c] : v` with $`a \le b \le c`$, by one entry `[a ⇒ c] : v` at position $`i`$. Since $`[a, b] \cup [b, c] = [a, c]`$, the merged entry covers exactly what the pair covered. Later entries move up one place but keep their order. So at every coordinate, the winner is the same entry, or the merged entry where one of the pair won.
 
 The value $`v`$ is evaluated at the same coordinate, so it is the same unless it depends on which entry holds it. There are two ways it can:
 
-- through `progress`, which is measured across the entry's own scope;
+- through `progress`, which is measured across the entry's own scope, directly or in a call with inputs, which inherits that scope;
 - through a same-coordinate self-read, which sees the prefix before its entry. Entry $`i+1`$'s prefix contains entry $`i`$; the merged entry's prefix does not.
 
 Excluding both leaves equal readings. The counterexamples above show that each exclusion is needed. ∎
 
 </details>
 
+**Lean.** [Hints.lean](proofs/IsnProofs/Hints.lean): one theorem per row, `merge_reads_iff` for the merge, and `self_read_needed` and `progress_needed` for the counterexamples. `adjacency_needed` shows that the merge needs $`a \le b \le c`$, and `progress_through_call` that `progress` in a called stream counts. The catcher `[undefinedₜ]` is not modelled, and the wrapper is proved for a key reading that depends only on the entries covering $`c`$.
+
 ### VIII.G. Termination
 
-Let a stream read itself from an entry whose scope starts at $`b`$. A **shifted** self-read moves a fixed step $`\delta > 0`$ toward that start. It either reads at $`c - \delta`$, as `total` does, or calls a copy whose recursive scope starts at $`b + \delta`$, as `x(aₜ)` does in [III.B](#iiib-reading-behind-and-ahead). Either way, the distance $`c - b`$ shrinks by $`\delta`$. Define
+Let a stream read itself from an entry whose scope starts at a finite $`b`$. A **shifted** self-read moves a finite coordinate $`c`$ a fixed step $`\delta > 0`$ toward that start. It either reads at $`c - \delta`$, as `total` does, or calls a copy whose recursive scope starts at $`b + \delta`$, as `x(aₜ)` does in [III.B](#iiib-reading-behind-and-ahead). Either way, the distance $`c - b`$ shrinks by $`\delta`$. Define
 
 ```math
 \rho(c) = \max\left(0,\ \left\lfloor \frac{c - b}{\delta} \right\rfloor + 1\right).
@@ -1740,6 +1752,8 @@ Each value expression contains finitely many reads, so the tree of reads below a
 If value arguments never change, then $`\rho'`$ fixes the coordinate or the anchor, and $`u`$ the prefix. So each pair names one memo entry, and the memo evaluates each entry once. ∎
 
 </details>
+
+**Lean.** [Termination.lean](proofs/IsnProofs/Termination.lean): `terminates`, `chain_bound`, with steps of at least $`\delta`$ and with $`n`$ bounding the entries of every copy. The memo bound is not mechanised. `m_never` ($`b = -\infty`$) and `x_never` ($`c = +\infty`$) are reads that never finish, which is why $`b`$ and $`c`$ must be finite.
 
 Four consequences shape the language:
 
@@ -1766,6 +1780,8 @@ The closure $`\overline{U}`$ is the union of the closures of $`U`$'s intervals, 
 - **$`c \in U`$.** Some closure covers $`c`$, and no point entry does, because the points all lie outside $`U`$. The last covering entry has value 1, so the stream reads 1. ∎
 
 </details>
+
+**Lean.** [Comparisons.lean](proofs/IsnProofs/Comparisons.lean): `comparisons_exact_iff`.
 
 `under40` in [V.A](#va-comparisons-instead-of-if) is the case $`U = [-\infty, 40)`$. This is why ISN needs no open brackets.
 
@@ -1824,11 +1840,13 @@ By induction on whole $`m`$, $`q(m)`$, $`a(m)`$ and $`b(m)`$ are the machine's i
 
 **Step.** For $`m \ge 1`$, $`q(m - 1)`$ is a whole number in $`1, \dots, h`$, so exactly one $`\mathit{is}_i`$ reads 1 and every other reads 0. $`z_r`$ reads 1 exactly when counter $`r`$ is 0. So $`Q`$ is the next instruction, $`\Delta A`$ and $`\Delta B`$ are the counters' changes, and HALT holds $`q`$ at $`h`$.
 
-At a coordinate $`t`$ that is not whole, each read steps back by 1 until it lands in $`[0, 1)`$, where the bases answer. So $`q(t) = q(\lfloor t \rfloor)`$. Every read finishes, by [VIII.G](#viiig-termination) with $`\delta = 1`$.
+At a coordinate $`t`$ that is not whole, each read steps back by 1 until it lands in $`[0, 1)`$, where the bases answer. So $`q(t) = q(\lfloor t \rfloor)`$. Every read at a finite coordinate finishes, by [VIII.G](#viiig-termination) with $`\delta = 1`$.
 
 `gap_at_h` has a value only at coordinates up to $`h - 1`$. So `probe` has no value at $`t`$ exactly when $`q(t) = h`$, that is, when the machine has halted within $`\lfloor t \rfloor`$ steps. Asking whether `probe` ever reads *no value* is asking whether the machine halts. For two-counter machines that question is undecidable (Minsky, 1967). ∎
 
 </details>
+
+**Lean.** [TwoCounters.lean](proofs/IsnProofs/TwoCounters.lean): `simulation`, `probe_noval_iff` and `probe_ever_noval_iff`, at finite coordinates, for these streams written as Lean terms rather than parsed. Minsky's theorem is cited, not mechanised.
 
 The same move states open problems. A stream that steps the Collatz map from $`n`$ and reads *no value* on reaching 1 does so for every $`n`$ exactly when the Collatz conjecture holds. This is why *ever / never* in [VII.F](#viif-queries) has a third answer, *unproven*.
 
@@ -1858,6 +1876,8 @@ When endpoints use different anchors or free names, their order depends on the i
 
 </details>
 
+**Lean.** [StaticChecks.lean](proofs/IsnProofs/StaticChecks.lean): `checks_anchor` (never-wins, gaps, missing sinks and overlaps agree for every two finite anchors), `EScope.eval_inter` (clipping) and `pieces` (at most $`4n + 1`$ pieces, the winner constant on each). The sort, the sweep and the $`O(n \log n)`$ bound are not mechanised.
+
 <sub>[← VII. The language](#vii-the-language) · [↑ contents](#contents) · [IX. Related work →](#ix-related-work)</sub>
 
 ## IX. Related work
@@ -1870,7 +1890,7 @@ ISN was conceived without reference to existing formalisms. Each neighbour below
 | Hybrid automata (Henzinger, 1996) | continuous flows and discrete jumps in one model | pieces are overlapping scopes settled by order, not guarded transitions between modes |
 | Fran (Elliott and Hudak, 1997) | values as functions of time | an event is a point scope, not a combinator |
 | Lustre, Esterel and SCADE | streams with explicit delays; certified code generation | a delay is a shifted anchor, and the axis is dense, not a clock |
-| Vélus (Bourke et al., 2017) | a Lustre compiler verified in Coq | ISN's proofs are on paper so far ([VIII](#viii-formal-proofs)) |
+| Vélus (Bourke et al., 2017) | a Lustre compiler verified in Coq | ISN's proofs are about the specification, checked in Lean; the reader is not verified ([VIII](#viii-formal-proofs)) |
 | Lola (D'Angelo et al., 2005) and RTLola | stream specifications used as runtime monitors | a monitor is an ordinary stream, with provenance ([V.H](#vh-requirement-monitors)) |
 | Signal Temporal Logic (Maler and Nickovic, 2004) | properties of signals over dense time | ISN describes behaviour; a property is a stream that reads 1 where it breaks |
 | NASA's FRET | structured requirements translated to temporal logic | the requirement and the model are one text |
@@ -2021,7 +2041,7 @@ Until those numbers exist, this document makes no claim about speed.
 
 ### XI.F. Proofs in Lean
 
-[VIII](#viii-formal-proofs) will be mechanised in Lean 4, in `proofs/`, one file per section, starting with the definitions, the swap lemma and termination.
+[VIII](#viii-formal-proofs) is mechanised in Lean 4 and Mathlib, in [proofs/](proofs/), one file per section. `lake build` checks every proof, and [Check.lean](proofs/Check.lean) prints the axioms of the main statements: only `propext`, `Classical.choice` and `Quot.sound`. The proofs are about the model of [VIII.A](#viiia-definitions), not about the Rust reader. [proofs/README.md](proofs/README.md) lists what each section leaves out.
 
 <sub>[← X. Known limitations](#x-known-limitations) · [↑ contents](#contents) · [Glossary →](#glossary)</sub>
 
