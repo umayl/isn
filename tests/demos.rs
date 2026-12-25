@@ -262,6 +262,15 @@ fn collatz_every_start_up_to_the_horizon_reaches_one() {
     });
     let (n, s) = cases.iter().max_by_key(|&(_, s)| *s).unwrap();
     eprintln!("collatz: probe read for 1..={COLLATZ_HORIZON} in {:.2?}; longest: {n} in {s} steps, peak {peak}", start.elapsed());
+
+    // Beyond the horizon the result is *unproven* (README VII.F), with the range checked. The
+    // reader has no ever / never query yet, so that report is this test's own. What the reader
+    // does show is that a read cut short by its budget is unfinished, never a start that does
+    // not reach 1: steps at 27 recurses 111 times, so a budget of 1 cannot finish it.
+    assert_eq!(expected[26], 111);
+    let short = query(&model, "steps").read(&whole(27), Some(1));
+    assert!(matches!(short, Reading::Unfinished { .. }), "steps at 27 with budget 1: {short:?}");
+    eprintln!("collatz: every start in 1..={COLLATZ_HORIZON} reaches 1; unproven beyond {COLLATZ_HORIZON}");
 }
 
 // ---------------------------------------------------------------------------------------------

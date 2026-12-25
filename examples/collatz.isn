@@ -1,8 +1,8 @@
 // README VIII.I, last paragraph: a stream that steps the Collatz map from n
 // and reads no value on reaching 1. It does so for every whole n ≥ 1
 // exactly when the Collatz conjecture holds. tests/demos.rs checks it for
-// every n up to a horizon that the test writes; beyond the horizon nothing is
-// shown.
+// every n up to a horizon that the test writes; beyond the horizon the
+// result is unproven.
 
 // odd(n) reads 1 for odd whole n and 0 for even whole n, exactly.
 odd(n) {
