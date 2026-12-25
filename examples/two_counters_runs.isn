@@ -1,0 +1,84 @@
+// README VIII.I, two counters, run on a machine that does not halt.
+//
+// The machine, with h = 5:
+//   1  INC(A, 2)
+//   2  INC(A, 3)
+//   3  JZDEC(A, 5, 4)
+//   4  INC(B, 1)
+//   5  HALT
+// Each pass through 1 to 4 adds 1 to A and 1 to B, so after 4k steps the
+// machine is at instruction 1 with A = B = k. At instruction 3, A is at
+// least 2, so the jump to HALT is never taken.
+//
+// The next five streams are README VIII.I verbatim.
+
+q() {
+    [⇒] : 1,
+    [1ₜ ⇒] : Q,
+}
+
+a() {
+    [⇒] : 0,
+    [1ₜ ⇒] : a(t - 1ₜ) + ΔA,
+}
+
+b() {
+    [⇒] : 0,
+    [1ₜ ⇒] : b(t - 1ₜ) + ΔB,
+}
+
+gap_at_h() {
+    [⇒ (h - 1)ₜ] : 0,
+}
+
+probe() {
+    [⇒] : gap_at_h(q(t)ₜ),
+}
+
+// zero, from README V.B.
+
+zero() {
+    [⇒] : 0,
+    [0ₜ] : 1,
+}
+
+// is_i and z_r, as README VIII.I defines them. z_r is written once per
+// counter, as zA and zB.
+
+is(i) {
+    [⇒] : zero((q(t - 1ₜ) - i)ₜ),
+}
+
+zA() {
+    [⇒] : zero(a(t - 1ₜ)ₜ),
+}
+
+zB() {
+    [⇒] : zero(b(t - 1ₜ)ₜ),
+}
+
+// This machine, written with the table of README VIII.I.
+
+h: 5
+
+Q: is(1)·2 + is(2)·3 + is(3)·(zA·5 + (1 - zA)·4) + is(4)·1 + is(5)·5
+
+ΔA: is(1) + is(2) - is(3)·(1 - zA)
+
+ΔB: is(4)
+
+// Not in the README: the same halting read as in two_counters_halts.isn.
+
+caught() {
+    [⇒] : 0,
+    [undefinedₜ] : 1,
+}
+
+halted: caught(probe(t)ₜ)
+
+halt_step: seek((t + 1 - halted)ₜ)
+
+seek(xₜ) {
+    [⇒] : halt_step(t + 1ₜ),
+    [xₜ] : t,
+}
