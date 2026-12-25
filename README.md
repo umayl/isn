@@ -13,12 +13,7 @@ Perhaps the divergence is a consequence of the notations themselves. If both fie
 
 What follows is that notation: **ISN** (Interval-Scoped Notation), a declarative notation for hybrid continuous-discrete streams, and a strict language derived from it.
 
-- **Placement.** A value lives in a [scope](#g-scope) on one axis, *t*: a span `[a ⇒ b]` or a point `[a]`. Outside every scope a [stream](#g-stream) has no value, and the gap is visible on the page.
-- **Precedence.** Where scopes overlap, the later one wins, separately for each key, as declarations do in the CSS cascade. There is no `if`: a comparison is a scope read at a value.
-- **Provenance.** Every [reading](#g-reading) is decided by which declaration won, so every value can name the line that supplied it.
-- **One object, many questions.** Reading a value, finding a mistake, tracing a dependency and drawing a picture are all questions about the same [winners](#g-winner). None of them is a feature bolted on beside the language.
-
-**Status.** This document is the specification, and the reference implementation in Rust reads it. `isn check` reports errors, and `isn json` returns readings with their [provenance](#g-provenance) ([XI.A](#xia-the-toolchain)). A program below that a test reads carries a *Tested by* link to that test in [tests/readme.rs](tests/readme.rs), so a tested reading cannot drift from the reader. Warnings, hints, info and the [queries](#g-query) of [VII.F](#viif-queries) are specified but not built, and the [roadmap](ROADMAP.md) separates what is specified from what is implemented and tested. Two companion projects will build on it: **VISN**, views written in ISN's own syntax, and a **workbench** for editing, scrubbing and inspecting both ([XI](#xi-ecosystem-and-roadmap)).
+**Status.** This document is the specification, and the reference implementation in Rust reads it. `isn check` reports errors, and `isn json` returns [readings](#g-reading) with their [provenance](#g-provenance) ([XI.A](#xia-the-toolchain)). A program below that a test reads carries a *Tested by* link to that test in [tests/readme.rs](tests/readme.rs), so a tested reading cannot drift from the reader. Warnings, hints, info and the queries of [VII.F](#viif-queries) are specified but not built, and the [roadmap](ROADMAP.md) separates what is specified from what is implemented and tested. Two companion projects will build on it: **VISN**, views written in ISN's own syntax, and a **workbench** for editing, scrubbing and inspecting both ([XI](#xi-ecosystem-and-roadmap)).
 
 ## Contents
 
@@ -68,12 +63,12 @@ Read from `x = 0`, as `ball(0ₜ)`:
 
 | *t* | Reading | Supplied by |
 | --- | --- | --- |
-| −1 | no value | nothing: no scope covers −1 |
+| −1 | no value | nothing: no [scope](#g-scope) covers −1 |
 | 0, 1, 1.99 | `{ velocity: falling }` | line 3 |
 | 2 | `{ velocity: stopped, mass: empty }` | `velocity` by line 10, `mass` by line 7 |
 | 2.01, 3, 100 | `{ velocity: speed, mass: empty }` | lines 6 and 7 |
 
-The same stream, laid along the [axis](#g-axis). Each bar is where a line applies; where bars overlap, the one written later wins:
+The same [stream](#g-stream), laid along the [axis](#g-axis). Each bar is where a line applies; where bars overlap, the one written later wins:
 
 ```mermaid
 gantt
@@ -941,7 +936,7 @@ window3() {
 
 ### V.F. Lists and families
 
-A list's length is not a value stored anywhere; it is a question about the list's scopes, which the planned coverage query answers ([VII.F](#viif-queries)). A family is one stream per value of an input:
+A list's length is not a value stored anywhere; it is a question about the list's scopes, which the planned coverage [query](#g-query) answers ([VII.F](#viif-queries)). A family is one stream per value of an input:
 
 ```isn
 star(k) {
@@ -1188,7 +1183,7 @@ A read ends in one of six ways:
 | an error | `total` at 5 | the expression, and the gap inside it |
 | unfinished | `drop` at 3 without its rest scope ([III.D](#iiid-what-never-finishes)) | the step budget that ran out |
 
-Provenance is not a log kept beside the computation. It is the computation: every read is a choice of winner, and the choices form a tree. Here is the tree for `total` at 2, with `total` written as in [III.C](#iiic-cycles-and-running-totals), its base `[=>] : 0` on line 2 and its step on line 3, and `xs` holding the points for 0, 1 and 2 on lines 2, 3 and 4:
+Provenance is not a log kept beside the computation. It is the computation: every read is a choice of [winner](#g-winner), and the choices form a tree. Here is the tree for `total` at 2, with `total` written as in [III.C](#iiic-cycles-and-running-totals), its base `[=>] : 0` on line 2 and its step on line 3, and `xs` holding the points for 0, 1 and 2 on lines 2, 3 and 4:
 
 ```mermaid
 flowchart TD
