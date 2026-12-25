@@ -43,7 +43,11 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 ### I.B. Read
 
 - [ ] Exact rational numbers and ±∞; meaningless results (`-inf + inf`, `1/0`, provisionally `0*inf`) as errors; approximate natives (`exp`, `sin`, `cos`, `sqrt`) labelled as approximate. Started in [src/num.rs](src/num.rs), untested
-- [ ] The nearest float of every finite exact value, however long its fraction. Today a 1,389-character fraction near 0.606 reports `float: null`, which [docs/json.md](docs/json.md) reserves for infinity
+- [ ] Every finite exact value converts to its nearest float with a single rounding. Today the numerator and the denominator are rounded separately before dividing. As a result:
+  - a 1,389-character fraction near 0.606 reports `float: null`, which [docs/json.md](docs/json.md) reserves for infinity;
+  - `(10^400 + 1)/10^400 + sqrt(4)` is the error *has no meaning* instead of ≈3;
+  - `709379468099541889/643593982513696238` reports 1.1022158183159296 instead of the nearest 1.1022158183159299.
+- [ ] The same approximate readings on every platform. `exp`, `sin`, `cos` and `^` on approximate values should come from one correctly rounded library compiled into the core, not from the platform's, whose precision Rust leaves unspecified
 - [x] Scopes, omitted ends and clipping by the parent
 - [x] Later wins, per key, with provenance for every value
 - [x] Same-coordinate self-reads see only the entries above (`boost`)
@@ -59,7 +63,12 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 - [x] A value that is only a read passes *no value* through; arithmetic on *no value* is an error naming the gap
 - [x] Paths inside values (`a ⇒ b`, `progress`)
 - [ ] Memoized reads, loop detection at one coordinate, and a host-supplied step budget that reports *unfinished*
-- [ ] The budget counts the work of exact arithmetic as well as steps, so that it bounds time. Each step of exact Newton for √2 doubles the digits: with a budget of 45 steps the read reports *unfinished* in 0.2 s, with 54 in 12.7 s, and with 60 it has not finished after 90 s
+- [ ] The budget counts the work of exact arithmetic as well as steps, so that it bounds time. Each step of exact Newton for √2 doubles the digits. With a budget of 45 steps the read reports *unfinished* in 0.2 s; with 54 it takes 12.7 s; with 60 it has not finished after 90 s
+- [ ] A step defined in README VII.D that does not depend on how the memo is keyed or shared. Then sharing the memo across the cases of a split, across coordinates or across edits changes no budgeted outcome. Today `s` with `[⇒ kₜ] : count(t), [kₜ ⇒] : count(t) + 1` needs a budget of 1,510 at 500, three times the 503 reads its cases have in common
+- [ ] Clipping decided per instance, not per stream. A stream that calls its own input `f` should clip only when the stream passed as `f` reads `progress`. Today `euler(decay, …)` puts every enclosing clip into the memo key of each step. Its memory roughly triples per doubling of steps (35.4 MiB at 1,024 steps, 103.5 MiB at 2,048), against 19.0 and 35.9 MiB when `decay` is called by name. Needs the step above
+- [ ] The winner among entries with literal endpoints found by binary search over sorted boundaries and the highest set bit of a membership mask. The scan stays for endpoints that read, are approximate or hold free names. This uses the same boundary table as the line sweep in [I.C](#ic-check)
+- [ ] Anchor recursion whose value is only a call (`euler`, `bounce`) read from a work list instead of the call stack. Each level keeps its memo entry, step and provenance. Depth is then bounded by memory on every target, including WebAssembly, and the hand-picked stack sizes go
+- [ ] Memo hits that share a reading instead of copying it
 - [x] Six outcomes, as in README VII.D: value, gap, `undefined`, unknown coverage, error, unfinished
 
 ### I.C. Check
@@ -145,6 +154,10 @@ Benchmarks start once the core reads and checks, and their results go into the R
 - [ ] Check time against the number of entries, confirming O(n log n) for the line sweep
 - [ ] Exact rationals against floating point on the same descriptions
 - [ ] The same descriptions written in established tools
+- [ ] Parallel reads with no hand-picked thresholds. Every case split and coordinate sweep is offered to the scheduler, and each is measured against one thread on the README, on case splits and on sweeps
+- [ ] Memory as well as time: the peak memory of `euler` at 256 to 4,096 steps, seeded exactly and approximately, before and after clipping per instance
+- [ ] Where read time goes (memo lookups, copying readings, big-number arithmetic, expression evaluation), measured before any compiled path is built
+- [ ] A compiled path, built only if expression evaluation dominates, and first as closures over the program's tables, which runs on every target. It must give every reading, `exact` flag, float, provenance span and step count the interpreter gives, and is checked against the interpreter on every test program. Fused multiply-add is excluded, because it changes approximate readings and WebAssembly has no deterministic one
 
 Design-time harness notes, recorded so they can be checked, not claimed. A bit-plane layout stepped about 6.98 G ticks/s on one thread, against 0.197 G for a structure-of-arrays `f64` layout. A closed-form jump read `u(1e18)` in about 0.0003 ms.
 
@@ -179,6 +192,8 @@ Design-time harness notes, recorded so they can be checked, not claimed. A bit-p
 - [ ] Installing a view pins its commit and keeps a copy, so a deleted or rewritten repository breaks nothing; an update is previewed with your own program and applies only when accepted. Changes to an installed view stay local, and a copy keeps its parent's commit and licence
 - [ ] Publishing from the workbench: GitHub sign-in by device flow creates the repository with the topic and a licence, without touching git. A view counts as published only once GitHub confirms the commit
 - [ ] Authors' GitHub avatars and handles in the view library, on the site's library page and in a view's source header; the trail names authors by handle only
+- [ ] Reads that reuse earlier work while a free input is dragged. Only memo entries that never read the dragged input survive, and every result equals a cold read
+- [ ] Interned names freed with the program, so a session that recompiles on every keystroke does not grow without bound
 - [ ] Builds for Windows, macOS, Linux and the web, published at `isn-lang.org/workbench`, usable by touch, by keyboard alone and with the NVDA and VoiceOver screen readers
 
 ## V. Editor support
@@ -218,5 +233,6 @@ Lean 4 proofs in `proofs/`, one file per section of README VIII:
 - **List literals.** A shorthand such as `(4, 7, 1)` for a list stream, if hand-written lists prove common. The catch is that `(4)` is already just 4.
 - **Readability.** How to test the claim that placement reads faster than conditional logic, and at what scale it stops holding.
 - **Inferring views.** Sketching a picture and inferring the view that draws it needs a space of candidate views and a rule for choosing among them, both picked by hand. Held until that space can be derived.
+- **Compiled reads.** Browsers and iOS forbid generating native code, so any compiled path beyond closures is either a desktop extra or a WebAssembly module built ahead of time; compiling once a stream has been called N times would need a hand-picked N. The open question is whether either is worth a second implementation that must give the same readings, `exact` flags, provenance and steps.
 - **Gestures.** Whether copy, map to a key, draw the axis and scope a span suffice for the six pictures in III, or a further gesture is needed. Any addition must write an existing construct, not a hand-picked transform.
 - **Reach.** Custom views fit anything measured along an ordered axis. Relations without one, such as graphs, org charts and prose, fit poorly.
