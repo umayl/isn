@@ -3,13 +3,14 @@
 
 # Roadmap
 
-ISN is specified in the [README](README.md), and its grammar in [isn.ebnf](isn.ebnf). This roadmap tracks how the specification becomes three working repositories, each depending only on the ones before it:
+ISN is specified in the [README](README.md), and its grammar in [isn.ebnf](isn.ebnf). This roadmap tracks how the specification becomes four working repositories, each depending only on the ones before it:
 
 | Repository | Holds | Builds on |
 | --- | --- | --- |
 | `umayl/isn` | the specification, the grammar, the reference implementation (a Rust library and command-line tool) and the proofs | nothing |
 | `umayl/visn` | VISN, a visual vocabulary written in ISN's own syntax, and the code that turns a description into a scene | `isn` |
 | `umayl/isn-workbench` | the workbench, a Flutter application for desktop and the web over the Rust cores | `isn`, `visn` |
+| `umayl/vscode-isn` | the Visual Studio Code extension, built after the workbench | `isn` |
 
 An item is checked only when it is implemented **and** a test reproduces the behaviour the specification describes.
 
@@ -19,8 +20,9 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 - [II. Benchmarks](#ii-benchmarks)
 - [III. VISN](#iii-visn)
 - [IV. Workbench](#iv-workbench)
-- [V. Proofs](#v-proofs)
-- [VI. Open questions](#vi-open-questions)
+- [V. Editor support](#v-editor-support)
+- [VI. Proofs](#vi-proofs)
+- [VII. Open questions](#vii-open-questions)
 
 ## I. ISN reference implementation
 
@@ -90,10 +92,10 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 
 ### I.F. Command line
 
-- [ ] `isn check FILE` for diagnostics
+- [x] `isn check FILE` for diagnostics
 - [ ] `isn read FILE EXPR --at T [--bind NAME=VALUE]` for readings with provenance
 - [ ] `isn query FILE ...` for the queries in I.D
-- [ ] JSON output for editors and the workbench
+- [x] JSON output for editors and the workbench: `isn json`, in the shape of [docs/json.md](docs/json.md)
 
 ### I.G. The README as a test suite
 
@@ -149,7 +151,18 @@ Design-time harness notes, recorded so they can be checked, not claimed. A bit-p
 - [ ] A persistent trail of choices that can be revisited
 - [ ] Windows and web builds, published at `isn-lang.org/workbench`
 
-## V. Proofs
+## V. Editor support
+
+Built after the workbench, in `umayl/vscode-isn`. Every colour, squiggle and hover comes from the Rust core, so an editor shows exactly what the workbench shows and never runs a second idea of the language.
+
+- [ ] `isn.tmLanguage.json`: a TextMate grammar for `.isn` (scopes, the arrow, tags, numbers, keywords, comments, both spellings), shared by the extension, the highlighter on `isn-lang.org` and, later, GitHub
+- [ ] README code fences marked `isn` instead of `text`, so they highlight as soon as a highlighter knows the language
+- [ ] Extension: highlighting, Unicode display of ASCII source with source offsets kept, and diagnostics and quick fixes from `isn json` ([docs/json.md](docs/json.md))
+- [ ] Language server over the core: semantic tokens that tell streams, anchors, value inputs, free names, block keys and `undefined` apart, and dim entries that never win
+- [ ] Hover and navigation: the reading at a coordinate, the line that won it, and go-to on the winning declaration
+- [ ] GitHub highlighting through Linguist, once `.isn` files meet its usage threshold: about 2,000 files indexed in the past year, spread across many repositories, not counting the author's own
+
+## VI. Proofs
 
 Lean 4 proofs in `proofs/`, one file per section of README VIII:
 
@@ -164,7 +177,7 @@ Lean 4 proofs in `proofs/`, one file per section of README VIII:
 - [ ] I. Two counters
 - [ ] J. Static checks are exact
 
-## VI. Open questions
+## VII. Open questions
 
 - **Comments.** `//` is adopted provisionally; the original notation had no comment syntax.
 - **Infinite anchors.** What a call with an infinite anchor means, beyond `pulse(∞ₜ)`. The hint `[xₜ ⇒ xₜ + ∞ₜ]` to `[xₜ ⇒]` assumes a finite anchor, and fails at x = −∞.
