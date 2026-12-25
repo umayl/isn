@@ -20,45 +20,29 @@ What follows is that notation: **ISN** (Interval-Scoped Notation), a declarative
 
 **Status.** This document is the specification, and the reference implementation in Rust reads it. `isn check` reports errors, and `isn json` returns readings with their [provenance](#g-provenance) ([XI.A](#xia-the-toolchain)). A program below that a test reads carries a *Tested by* link to that test in [tests/readme.rs](tests/readme.rs), so a tested reading cannot drift from the reader. Warnings, hints, info and the [queries](#g-query) of [VII.F](#viif-queries) are specified but not built, and the [roadmap](ROADMAP.md) separates what is specified from what is implemented and tested. Two companion projects will build on it: **VISN**, views written in ISN's own syntax, and a **workbench** for editing, scrubbing and inspecting both ([XI](#xi-ecosystem-and-roadmap)).
 
-### How to read this
-
-| You want | Read |
-| --- | --- |
-| the idea, in one example | [I](#i-a-first-stream) |
-| to write the notation | [II](#ii-primitives) to [VI](#vi-shorthands) |
-| to implement the language | [VII](#vii-the-language) and [isn.ebnf](isn.ebnf) |
-| to run a program | [XI.A](#xia-the-toolchain) |
-| to know why the rules hold | [VIII](#viii-formal-proofs) |
-| to see how the design got here | [Chronology](#chronology) |
-| a term you have not met | the [Glossary](#glossary) |
-
-Sections I to VI are the **notation**: Unicode, as it is written by hand and as editors will display it. Section VII is the **language**: the same text in strict ASCII, with a grammar, and what a machine does with it. Section VIII proves the rules the rest of the document leans on. Each claim is stated in full; its proof is folded beneath it, one click away.
-
 ## Contents
 
-**The notation**
+**The notation.** Unicode, as it is written by hand and as editors will display it.
 
-- [**I. A first stream**](#i-a-first-stream)
-- [**II. Primitives**](#ii-primitives)<br>[A. One axis](#iia-one-axis) · [B. Streams and scopes](#iib-streams-and-scopes) · [C. Later wins, per key](#iic-later-wins-per-key) · [D. Gaps, `undefined` and the terminal sink](#iid-gaps-undefined-and-the-terminal-sink) · [E. Nesting](#iie-nesting) · [F. Values](#iif-values)
-- [**III. Calls, anchors and feedback**](#iii-calls-anchors-and-feedback)<br>[A. Inputs](#iiia-inputs) · [B. Reading behind and ahead](#iiib-reading-behind-and-ahead) · [C. Cycles and running totals](#iiic-cycles-and-running-totals) · [D. What never finishes](#iiid-what-never-finishes)
-- [**IV. Free names and units**](#iv-free-names-and-units)
-- [**V. Patterns**](#v-patterns)<br>[A. Comparisons instead of `if`](#va-comparisons-instead-of-if) · [B. Arithmetic helpers](#vb-arithmetic-helpers) · [C. Logic as arithmetic](#vc-logic-as-arithmetic) · [D. Events](#vd-events) · [E. Running totals and windows](#ve-running-totals-and-windows) · [F. Lists and families](#vf-lists-and-families) · [G. State machines](#vg-state-machines) · [H. Requirement monitors](#vh-requirement-monitors)
-- [**VI. Shorthands**](#vi-shorthands)
+- [**I. A first stream**](#i-a-first-stream): the whole idea, in one example
+- [**II. Primitives**](#ii-primitives): the rules everything else is built from<br><sub>[One axis](#iia-one-axis) · [Streams and scopes](#iib-streams-and-scopes) · [Later wins, per key](#iic-later-wins-per-key) · [Gaps, `undefined` and the terminal sink](#iid-gaps-undefined-and-the-terminal-sink) · [Nesting](#iie-nesting) · [Values](#iif-values)</sub>
+- [**III. Calls, anchors and feedback**](#iii-calls-anchors-and-feedback): streams that read other streams, and themselves<br><sub>[Inputs](#iiia-inputs) · [Reading behind and ahead](#iiib-reading-behind-and-ahead) · [Cycles and running totals](#iiic-cycles-and-running-totals) · [What never finishes](#iiid-what-never-finishes)</sub>
+- [**IV. Free names and units**](#iv-free-names-and-units): names bound nowhere stay symbols, and units are such names
+- [**V. Patterns**](#v-patterns): common constructs in ordinary ISN, none of them a feature<br><sub>[Comparisons instead of `if`](#va-comparisons-instead-of-if) · [Arithmetic helpers](#vb-arithmetic-helpers) · [Logic as arithmetic](#vc-logic-as-arithmetic) · [Events](#vd-events) · [Running totals and windows](#ve-running-totals-and-windows) · [Lists and families](#vf-lists-and-families) · [State machines](#vg-state-machines) · [Requirement monitors](#vh-requirement-monitors)</sub>
+- [**VI. Shorthands**](#vi-shorthands): the long form of the first stream, and each step that shortens it
 
-**The language**
+**The language.** The same text in strict ASCII, what a machine does with it, and proofs of the rules it leans on.
 
-- [**VII. The language**](#vii-the-language)<br>[A. From notation to language](#viia-from-notation-to-language) · [B. Grammar](#viib-grammar) · [C. Desugaring](#viic-desugaring) · [D. How a reading is computed](#viid-how-a-reading-is-computed) · [E. Architecture](#viie-architecture) · [F. Queries](#viif-queries) · [G. Diagnostics](#viig-diagnostics) · [H. Profiles](#viih-profiles)
-- [**VIII. Formal proofs**](#viii-formal-proofs)<br>[A. Definitions](#viiia-definitions) · [B. One winner](#viiib-one-winner) · [C. Swapping neighbours](#viiic-swapping-neighbours) · [D. Containment](#viiid-containment) · [E. Layers](#viiie-layers) · [F. Hints preserve readings](#viiif-hints-preserve-readings) · [G. Termination](#viiig-termination) · [H. Comparisons are exact](#viiih-comparisons-are-exact) · [I. Two counters](#viiii-two-counters) · [J. Static checks are exact](#viiij-static-checks-are-exact)
+- [**VII. The language**](#vii-the-language): everything needed to implement it, starting from the [grammar](isn.ebnf)<br><sub>[From notation to language](#viia-from-notation-to-language) · [Grammar](#viib-grammar) · [Desugaring](#viic-desugaring) · [How a reading is computed](#viid-how-a-reading-is-computed) · [Architecture](#viie-architecture) · [Queries](#viif-queries) · [Diagnostics](#viig-diagnostics) · [Profiles](#viih-profiles)</sub>
+- [**VIII. Formal proofs**](#viii-formal-proofs): each claim stated in full, its proof folded beneath it<br><sub>[Definitions](#viiia-definitions) · [One winner](#viiib-one-winner) · [Swapping neighbours](#viiic-swapping-neighbours) · [Containment](#viiid-containment) · [Layers](#viiie-layers) · [Hints preserve readings](#viiif-hints-preserve-readings) · [Termination](#viiig-termination) · [Comparisons are exact](#viiih-comparisons-are-exact) · [Two counters](#viiii-two-counters) · [Static checks are exact](#viiij-static-checks-are-exact)</sub>
 
-**Context**
+**Context.** Where ISN sits among other work, where it stops, and what is built on it.
 
-- [**IX. Related work**](#ix-related-work)
-- [**X. Known limitations**](#x-known-limitations)
-- [**XI. Ecosystem and roadmap**](#xi-ecosystem-and-roadmap)<br>[A. The toolchain](#xia-the-toolchain) · [B. VISN](#xib-visn) · [C. The workbench](#xic-the-workbench) · [D. Editor support](#xid-editor-support) · [E. Benchmarks](#xie-benchmarks) · [F. Proofs in Lean](#xif-proofs-in-lean)
-- [**Glossary**](#glossary)
-- [**Chronology**](#chronology)
-- [**Conclusion**](#conclusion)
-- [**Acknowledgements**](#acknowledgements)
+- [**IX. Related work**](#ix-related-work): neighbours found afterwards, each better at its own job
+- [**X. Known limitations**](#x-known-limitations): what ISN approximates, rejects, cannot decide or has not measured
+- [**XI. Ecosystem and roadmap**](#xi-ecosystem-and-roadmap): how to run a program, and the projects built on ISN<br><sub>[The toolchain](#xia-the-toolchain) · [VISN](#xib-visn) · [The workbench](#xic-the-workbench) · [Editor support](#xid-editor-support) · [Benchmarks](#xie-benchmarks) · [Proofs in Lean](#xif-proofs-in-lean)</sub>
+
+**Back matter.** The [Glossary](#glossary), the [Chronology](#chronology) of the design, the [Conclusion](#conclusion) and [Acknowledgements](#acknowledgements).
 
 ## I. A first stream
 
