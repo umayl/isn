@@ -196,42 +196,48 @@ fn lower_child(e: &Entry, diags: &mut Vec<Diagnostic>) -> Entry {
             span: *span,
         },
         Entry::Scoped { span, .. } => {
-            diags.push(
-                Diagnostic::error("scoped-entry-in-block", "a block value holds only keyed entries")
-                    .primary(*span, "a scoped entry inside a block")
-                    .help("write `name: value` or `name(inputs)`, or move the scope into the stream"),
-            );
+            diags.push(scoped_in_block(*span));
             e.clone()
         }
     }
 }
 
+fn scoped_in_block(span: Span) -> Diagnostic {
+    Diagnostic::error("scoped-entry-in-block", "a block value holds only keyed entries")
+        .primary(span, "a scoped entry inside a block")
+        .help("write `name: value` or `name(inputs)`, or move the scope into the stream")
+}
+
 /// Rewrites value paths `a => b` to `a + (b - a)*progress`, and lowers nested blocks.
 pub fn lower_value(e: &Expr, diags: &mut Vec<Diagnostic>) -> Expr {
-    let sp = e.span;
-    let bx = |k: ExprKind| Box::new(Expr::new(k, sp));
-    let kind = match &e.kind {
-        ExprKind::Path(a, b) => {
-            let a = lower_value(a, diags);
-            let b = lower_value(b, diags);
-            let diff = bx(ExprKind::Paren(bx(ExprKind::Bin(BinOp::Sub, Box::new(b), Box::new(a.clone())))));
+    struct Lower<'d>(&'d mut Vec<Diagnostic>);
+    impl Rebuild for Lower<'_> {
+        fn entry(&mut self, e: &Entry) -> Option<Entry> {
+            match e {
+                Entry::Keyed { name, .. } => {
+                    check_definition_name(name, self.0);
+                    None
+                }
+                Entry::Call { .. } => None,
+                Entry::Scoped { span, .. } => {
+                    self.0.push(scoped_in_block(*span));
+                    Some(e.clone())
+                }
+            }
+        }
+
+        fn node(&mut self, e: &Expr, kind: ExprKind) -> Expr {
+            let sp = e.span;
+            let ExprKind::Path(a, b) = kind else {
+                return Expr::new(kind, sp);
+            };
+            let bx = |k: ExprKind| Box::new(Expr::new(k, sp));
+            let diff = bx(ExprKind::Paren(bx(ExprKind::Bin(BinOp::Sub, b, Box::new((*a).clone())))));
             let step = bx(ExprKind::Bin(BinOp::Mul, diff, bx(ExprKind::Name("progress".into()))));
-            ExprKind::Bin(BinOp::Add, Box::new(a), step)
+            Expr::new(ExprKind::Bin(BinOp::Add, a, step), sp)
         }
-        ExprKind::Neg(x) => ExprKind::Neg(Box::new(lower_value(x, diags))),
-        ExprKind::Paren(x) => ExprKind::Paren(Box::new(lower_value(x, diags))),
-        ExprKind::Tag(x, t) => ExprKind::Tag(Box::new(lower_value(x, diags)), *t),
-        ExprKind::Bin(op, a, b) => ExprKind::Bin(*op, Box::new(lower_value(a, diags)), Box::new(lower_value(b, diags))),
-        ExprKind::Call(c, args) => {
-            ExprKind::Call(Box::new(lower_value(c, diags)), args.iter().map(|a| lower_value(a, diags)).collect())
-        }
-        ExprKind::Block(body) => ExprKind::Block(Body {
-            entries: body.entries.iter().map(|c| lower_child(c, diags)).collect(),
-            span: body.span,
-        }),
-        k => k.clone(),
-    };
-    Expr::new(kind, sp)
+    }
+    rebuild(e, &mut Lower(diags))
 }
 
 /// Parses and lowers source text: the front end of README VII.E.

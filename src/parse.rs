@@ -351,33 +351,213 @@ impl<'a> Parser<'a> {
     }
 
     // ---- values ----
+    //
+    // Values are parsed from a work list rather than by recursion, so their nesting is bounded by
+    // memory and not by the call stack. Each frame is a rule of isn.ebnf waiting for the value it
+    // asked for.
 
     fn value(&mut self) -> Expr {
-        let a = self.sum();
-        if self.eat(Tok::Arrow) {
-            let b = self.sum();
-            let span = a.span.to(b.span);
-            return Expr::new(ExprKind::Path(Box::new(a), Box::new(b)), span);
-        }
-        a
+        self.expr(Want::Value)
     }
 
     fn sum(&mut self) -> Expr {
-        let mut lhs = self.product();
+        self.expr(Want::Sum)
+    }
+
+    fn expr(&mut self, mut want: Want) -> Expr {
+        let mut frames = Vec::new();
         loop {
-            let op = if self.at(Tok::Plus) {
-                BinOp::Add
-            } else if self.at(Tok::Minus) {
-                BinOp::Sub
-            } else {
-                break;
+            let mut done = loop {
+                match want {
+                    Want::Value => {
+                        frames.push(Frame::Value);
+                        want = Want::Sum;
+                    }
+                    Want::Sum => {
+                        frames.push(Frame::Sum { first: None, links: Vec::new(), op: BinOp::Add });
+                        frames.push(Frame::Product { first: None, links: Vec::new(), next: Join::Mul });
+                        want = Want::Unary;
+                    }
+                    Want::Unary => {
+                        while self.at(Tok::Minus) {
+                            let start = self.bump().span.start;
+                            frames.push(Frame::Neg(start));
+                        }
+                        frames.push(Frame::Base);
+                        frames.push(Frame::Postfix);
+                        want = Want::Primary;
+                    }
+                    Want::Primary => match self.primary() {
+                        Ok(e) => break e,
+                        Err((start, saved)) => {
+                            frames.push(Frame::Paren(start, saved));
+                            want = Want::Value;
+                        }
+                    },
+                }
             };
-            self.bump();
-            let rhs = self.product();
-            let span = lhs.span.to(rhs.span);
-            lhs = Expr::new(ExprKind::Bin(op, Box::new(lhs), Box::new(rhs)), span);
+            loop {
+                let Some(frame) = frames.pop() else { return done };
+                match self.give(frame, done, &mut frames) {
+                    Ok(e) => done = e,
+                    Err(w) => {
+                        want = w;
+                        break;
+                    }
+                }
+            }
         }
-        lhs
+    }
+
+    /// Hands a finished value to the frame that asked for it. Returns the frame's own value when it
+    /// is complete, or what it asks for next, with the frame pushed back.
+    fn give(&mut self, frame: Frame, done: Expr, frames: &mut Vec<Frame>) -> Result<Expr, Want> {
+        match frame {
+            Frame::Value => {
+                if self.eat(Tok::Arrow) {
+                    frames.push(Frame::Path(done));
+                    return Err(Want::Sum);
+                }
+                Ok(done)
+            }
+            Frame::Path(a) => {
+                let span = a.span.to(done.span);
+                Ok(Expr::new(ExprKind::Path(Box::new(a), Box::new(done)), span))
+            }
+            Frame::Sum { first, mut links, op } => {
+                let first = match first {
+                    None => done,
+                    Some(first) => {
+                        push_link(&first, &mut links, op, done);
+                        first
+                    }
+                };
+                let op = if self.at(Tok::Plus) {
+                    BinOp::Add
+                } else if self.at(Tok::Minus) {
+                    BinOp::Sub
+                } else {
+                    return Ok(Expr::chain(first, links));
+                };
+                self.bump();
+                frames.push(Frame::Sum { first: Some(first), links, op });
+                frames.push(Frame::Product { first: None, links: Vec::new(), next: Join::Mul });
+                Err(Want::Unary)
+            }
+            Frame::Product { first, mut links, next } => {
+                let first = match (first, next) {
+                    (None, _) => done,
+                    (Some(first), Join::Mul) => {
+                        push_link(&first, &mut links, BinOp::Mul, done);
+                        first
+                    }
+                    (Some(first), Join::Div) => {
+                        if self.juxtaposed() && matches!(done.kind, ExprKind::Num(_)) && self.kind() == Tok::Name {
+                            frames.push(Frame::Product { first: Some(first), links, next: Join::Ambiguous(done) });
+                            return Err(Want::Unary);
+                        }
+                        push_link(&first, &mut links, BinOp::Div, done);
+                        first
+                    }
+                    (Some(first), Join::Ambiguous(rhs)) => {
+                        let j = done;
+                        let lhs = links.last().map_or(first.span, |l| l.span);
+                        let whole = lhs.to(j.span);
+                        let (a, n, v) = (self.text(lhs), self.text(rhs.span), self.text(j.span));
+                        self.diags.push(
+                            Diagnostic::error("ambiguous-division", format!("`{}` can be read two ways", self.text(whole)))
+                                .primary(whole, format!("{a}/({n}*{v}), or ({a}/{n})*{v}?"))
+                                .help(format!("write `{a}/({n}*{v})` or `({a}/{n})*{v}`")),
+                        );
+                        let span = rhs.span.to(j.span);
+                        let rhs = Expr::chain(rhs, vec![Link { op: BinOp::Mul, rhs: j, span }]);
+                        push_link(&first, &mut links, BinOp::Div, rhs);
+                        first
+                    }
+                    (Some(first), Join::Juxtaposed { left, number }) => {
+                        let rhs = done;
+                        let both = left.to(rhs.span);
+                        let label = if number && matches!(rhs.strip().kind, ExprKind::Name(_)) {
+                            "a number followed by a name"
+                        } else {
+                            "two values side by side"
+                        };
+                        self.diags.push(
+                            Diagnostic::error("juxtaposition", format!("`{}` is not a product in the language", self.text(both)))
+                                .primary(both, label)
+                                .note("juxtaposition belongs to the notation, not the language")
+                                .help(format!("write `{}*{}`", self.text(left), self.text(rhs.span))),
+                        );
+                        push_link(&first, &mut links, BinOp::Mul, rhs);
+                        first
+                    }
+                };
+                let next = if self.at(Tok::Star) {
+                    self.bump();
+                    Join::Mul
+                } else if self.at(Tok::Slash) {
+                    self.bump();
+                    Join::Div
+                } else if self.juxtaposed() && !self.layout_stop() {
+                    let last = last_operand(links.last().map_or(&first, |l| &l.rhs));
+                    Join::Juxtaposed { left: last.span, number: matches!(last.kind, ExprKind::Num(_)) }
+                } else {
+                    return Ok(Expr::chain(first, links));
+                };
+                frames.push(Frame::Product { first: Some(first), links, next });
+                Err(Want::Unary)
+            }
+            Frame::Neg(start) => {
+                let span = Span::new(start, done.span.end);
+                Ok(Expr::new(ExprKind::Neg(Box::new(done)), span))
+            }
+            Frame::Base => {
+                if self.at(Tok::Caret) {
+                    self.bump();
+                    frames.push(Frame::Exponent(done));
+                    return Err(Want::Unary);
+                }
+                Ok(done)
+            }
+            Frame::Exponent(base) => {
+                let span = base.span.to(done.span);
+                Ok(Expr::new(ExprKind::Bin(BinOp::Pow, Box::new(base), Box::new(done)), span))
+            }
+            Frame::Postfix => {
+                let mut e = done;
+                loop {
+                    if self.at(Tok::LParen) && !self.tok().nl_before {
+                        self.bump();
+                        if self.kind() != Tok::RParen && self.kind() != Tok::Eof {
+                            frames.push(Frame::Postfix);
+                            frames.push(Frame::Args(e, Vec::new()));
+                            return Err(Want::Value);
+                        }
+                        e = self.close_call(e, Vec::new());
+                    } else if self.at(Tok::Tag) {
+                        let tag = self.bump().span;
+                        let span = e.span.to(tag);
+                        e = Expr::new(ExprKind::Tag(Box::new(e), tag), span);
+                    } else {
+                        return Ok(e);
+                    }
+                }
+            }
+            Frame::Args(callee, mut args) => {
+                args.push(done);
+                if self.eat(Tok::Comma) && self.kind() != Tok::RParen && self.kind() != Tok::Eof {
+                    frames.push(Frame::Args(callee, args));
+                    return Err(Want::Value);
+                }
+                Ok(self.close_call(callee, args))
+            }
+            Frame::Paren(start, saved) => {
+                self.nl_stop = saved;
+                self.expect(Tok::RParen, "to close the parenthesis");
+                let span = Span::new(start, self.prev_end());
+                Ok(Expr::new(ExprKind::Paren(Box::new(done)), span))
+            }
+        }
     }
 
     /// An operand that follows another with no operator between them, on the same line.
@@ -386,94 +566,7 @@ impl<'a> Parser<'a> {
             && !self.tok().nl_before
     }
 
-    fn product(&mut self) -> Expr {
-        let mut lhs = self.unary();
-        loop {
-            if self.at(Tok::Star) {
-                self.bump();
-                let rhs = self.unary();
-                let span = lhs.span.to(rhs.span);
-                lhs = Expr::new(ExprKind::Bin(BinOp::Mul, Box::new(lhs), Box::new(rhs)), span);
-            } else if self.at(Tok::Slash) {
-                self.bump();
-                let mut rhs = self.unary();
-                if self.juxtaposed() && matches!(rhs.kind, ExprKind::Num(_)) && self.kind() == Tok::Name {
-                    let j = self.unary();
-                    let whole = lhs.span.to(j.span);
-                    let (a, n, v) = (self.text(lhs.span), self.text(rhs.span), self.text(j.span));
-                    self.diags.push(
-                        Diagnostic::error("ambiguous-division", format!("`{}` can be read two ways", self.text(whole)))
-                            .primary(whole, format!("{a}/({n}*{v}), or ({a}/{n})*{v}?"))
-                            .help(format!("write `{a}/({n}*{v})` or `({a}/{n})*{v}`")),
-                    );
-                    let span = rhs.span.to(j.span);
-                    rhs = Expr::new(ExprKind::Bin(BinOp::Mul, Box::new(rhs), Box::new(j)), span);
-                }
-                let span = lhs.span.to(rhs.span);
-                lhs = Expr::new(ExprKind::Bin(BinOp::Div, Box::new(lhs), Box::new(rhs)), span);
-            } else if self.juxtaposed() && !self.layout_stop() {
-                let left = last_operand(&lhs).span;
-                let rhs = self.unary();
-                let both = left.to(rhs.span);
-                let label = if matches!(last_operand(&lhs).kind, ExprKind::Num(_)) && matches!(rhs.strip().kind, ExprKind::Name(_)) {
-                    "a number followed by a name"
-                } else {
-                    "two values side by side"
-                };
-                self.diags.push(
-                    Diagnostic::error("juxtaposition", format!("`{}` is not a product in the language", self.text(both)))
-                        .primary(both, label)
-                        .note("juxtaposition belongs to the notation, not the language")
-                        .help(format!("write `{}*{}`", self.text(left), self.text(rhs.span))),
-                );
-                let span = lhs.span.to(rhs.span);
-                lhs = Expr::new(ExprKind::Bin(BinOp::Mul, Box::new(lhs), Box::new(rhs)), span);
-            } else {
-                break;
-            }
-        }
-        lhs
-    }
-
-    fn unary(&mut self) -> Expr {
-        if self.at(Tok::Minus) {
-            let start = self.bump().span.start;
-            let e = self.unary();
-            let span = Span::new(start, e.span.end);
-            return Expr::new(ExprKind::Neg(Box::new(e)), span);
-        }
-        self.power()
-    }
-
-    fn power(&mut self) -> Expr {
-        let base = self.postfix();
-        if self.at(Tok::Caret) {
-            self.bump();
-            let exp = self.unary();
-            let span = base.span.to(exp.span);
-            return Expr::new(ExprKind::Bin(BinOp::Pow, Box::new(base), Box::new(exp)), span);
-        }
-        base
-    }
-
-    fn postfix(&mut self) -> Expr {
-        let mut e = self.primary();
-        loop {
-            if self.at(Tok::LParen) && !self.tok().nl_before {
-                let args = self.args();
-                let span = Span::new(e.span.start, self.prev_end());
-                e = Expr::new(ExprKind::Call(Box::new(e), args), span);
-            } else if self.at(Tok::Tag) {
-                let tag = self.bump().span;
-                let span = e.span.to(tag);
-                e = Expr::new(ExprKind::Tag(Box::new(e), tag), span);
-            } else {
-                break;
-            }
-        }
-        e
-    }
-
+    /// The inputs of a call entry, from its `(`.
     fn args(&mut self) -> Vec<Expr> {
         self.bump();
         let mut args = Vec::new();
@@ -483,21 +576,33 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        self.close_args();
+        args
+    }
+
+    /// Ends the inputs of a call, after the last one.
+    fn close_args(&mut self) {
         if !self.expect(Tok::RParen, "to close the call") {
             while !matches!(self.kind(), Tok::RParen | Tok::Comma | Tok::RBrace | Tok::RBrack | Tok::Eof) {
                 self.bump();
             }
             self.eat(Tok::RParen);
         }
-        args
     }
 
-    fn primary(&mut self) -> Expr {
+    fn close_call(&mut self, callee: Expr, args: Vec<Expr>) -> Expr {
+        self.close_args();
+        let span = Span::new(callee.span.start, self.prev_end());
+        Expr::new(ExprKind::Call(Box::new(callee), args), span)
+    }
+
+    /// A primary value, or the offset of a parenthesis just opened and the layout rule outside it.
+    fn primary(&mut self) -> Result<Expr, (usize, bool)> {
         let t = self.tok().clone();
         if self.layout_stop() {
-            return self.missing_value(&t);
+            return Ok(self.missing_value(&t));
         }
-        match t.kind {
+        Ok(match t.kind {
             Tok::Num => {
                 self.bump();
                 let n = Num::parse_literal(&t.text).expect("the lexer only produces valid numbers");
@@ -525,20 +630,16 @@ impl<'a> Parser<'a> {
             }
             Tok::LParen => {
                 self.bump();
-                let saved = self.nl_stop;
-                let inner = self.value();
-                self.nl_stop = saved;
-                self.expect(Tok::RParen, "to close the parenthesis");
-                let span = Span::new(t.span.start, self.prev_end());
-                Expr::new(ExprKind::Paren(Box::new(inner)), span)
+                return Err((t.span.start, self.nl_stop));
             }
             Tok::LBrace => {
-                let body = self.body();
+                // A block nests through its entries; only native builds can grow the stack for it.
+                let body = crate::deep(|| self.body());
                 let span = body.span;
                 Expr::new(ExprKind::Block(body), span)
             }
             _ => self.missing_value(&t),
-        }
+        })
     }
 
     fn missing_value(&mut self, t: &Token) -> Expr {
@@ -551,12 +652,61 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// What the value parser reads next.
+#[derive(Clone, Copy)]
+enum Want {
+    Value,
+    Sum,
+    Unary,
+    Primary,
+}
+
+/// A rule waiting for a value.
+enum Frame {
+    /// `value`: a sum, then perhaps `=>` and the end of a path.
+    Value,
+    Path(Expr),
+    /// `sum`: the terms so far, and the operator before the next.
+    Sum { first: Option<Expr>, links: Vec<Link>, op: BinOp },
+    /// `product`: the factors so far, and how the next joins them.
+    Product { first: Option<Expr>, links: Vec<Link>, next: Join },
+    /// `-` at this offset.
+    Neg(usize),
+    /// `power`: the base, then perhaps `^` and the exponent.
+    Base,
+    Exponent(Expr),
+    /// Calls and tags after a primary value.
+    Postfix,
+    /// A call's callee and the inputs so far.
+    Args(Expr, Vec<Expr>),
+    /// A parenthesis opened at this offset, and the layout rule outside it.
+    Paren(usize, bool),
+}
+
+/// How the next factor of a product joins the factors before it.
+enum Join {
+    Mul,
+    Div,
+    /// `a/2v`: the number after `/`, waiting for the name that follows it.
+    Ambiguous(Expr),
+    /// Two values side by side: the operand on the left, and whether it is a number.
+    Juxtaposed { left: Span, number: bool },
+}
+
+/// Adds `rhs` to a chain. Its span runs from the start of the chain, as `lhs op rhs` would.
+fn push_link(first: &Expr, links: &mut Vec<Link>, op: BinOp, rhs: Expr) {
+    let span = links.last().map_or(first.span, |l| l.span).to(rhs.span);
+    links.push(Link { op, rhs, span });
+}
+
 /// The rightmost operand of a product, used to point at `2v` inside `x + 2v`.
-fn last_operand(e: &Expr) -> &Expr {
-    match &e.kind {
-        ExprKind::Bin(BinOp::Mul | BinOp::Div, _, r) => last_operand(r),
-        _ => e,
+fn last_operand(mut e: &Expr) -> &Expr {
+    while let ExprKind::Chain(_, links) = &e.kind
+        && let Some(last) = links.last().filter(|l| matches!(l.op, BinOp::Mul | BinOp::Div))
+    {
+        e = &last.rhs;
     }
+    e
 }
 
 #[cfg(test)]
@@ -602,7 +752,7 @@ mod tests {
         assert!(d.is_empty());
         assert!(matches!(e.kind, ExprKind::Neg(_)));
         let (e, _) = parse_value("2^3^2");
-        let ExprKind::Bin(BinOp::Pow, _, r) = e.kind else { panic!() };
+        let ExprKind::Bin(BinOp::Pow, _, r) = &e.kind else { panic!() };
         assert!(matches!(r.kind, ExprKind::Bin(BinOp::Pow, _, _)));
     }
 
