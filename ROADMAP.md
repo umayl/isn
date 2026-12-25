@@ -16,7 +16,7 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 
 ## Contents
 
-- [I. ISN reference implementation](#i-isn-reference-implementation): [parse](#ia-parse) · [read](#ib-read) · [check](#ic-check) · [queries](#id-queries) · [standard library](#ie-standard-library-written-in-isn) · [command line](#if-command-line) · [the README as a test suite](#ig-the-readme-as-a-test-suite) · [harder demonstrations](#ih-harder-demonstrations)
+- [I. ISN reference implementation](#i-isn-reference-implementation): [parse](#ia-parse) · [read](#ib-read) · [check](#ic-check) · [queries](#id-queries) · [standard library](#ie-standard-library-written-in-isn) · [command line](#if-command-line) · [the README as a test suite](#ig-the-readme-as-a-test-suite) · [harder demonstrations](#ih-harder-demonstrations) · [libraries and solvers](#ii-libraries-and-solvers)
 - [II. Benchmarks](#ii-benchmarks)
 - [III. VISN](#iii-visn)
 - [IV. Workbench](#iv-workbench)
@@ -42,6 +42,7 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 ### I.B. Read
 
 - [ ] Exact rational numbers and ±∞; meaningless results (`-inf + inf`, `1/0`, provisionally `0*inf`) as errors; approximate natives (`exp`, `sin`, `cos`, `sqrt`) labelled as approximate. Started in [src/num.rs](src/num.rs), untested
+- [ ] The nearest float of every finite exact value, however long its fraction. Today a 1,389-character fraction near 0.606 reports `float: null`, which [docs/json.md](docs/json.md) reserves for infinity
 - [x] Scopes, omitted ends and clipping by the parent
 - [x] Later wins, per key, with provenance for every value
 - [x] Same-coordinate self-reads see only the entries above (`boost`)
@@ -118,6 +119,17 @@ Each of these was explored in a throwaway harness during design. The claims they
 - [ ] A Collatz probe checked up to a horizon, reported as *unproven* beyond it
 - [ ] Requirements monitors for NASA's FRET finite-state-machine case study, compared against FRET's own formulas
 - [ ] A static check for conflicting requirements from scope endpoints alone
+
+### I.I. Libraries and solvers
+
+The core never solves ([README III.D](README.md#iiid-what-never-finishes), [X](README.md#x-known-limitations)). A solver is an ordinary stream that takes the rate law as an input, as `running` takes a stream; `euler` and `midpoint` written that way already read on the current core.
+
+- [ ] `euler` and `midpoint` in the standard library. The step width, and any tolerance, are arguments the caller writes; no solver supplies a default
+- [ ] The solver is chosen in the program: as an input, `simulate(euler, 1/4)`, or as a free name that stays symbolic until bound. A binding from project settings or `--bind` shows on the trail and travels with a shared study; nothing outside the program changes a reading ([README VII.H](README.md#viih-profiles))
+- [ ] A solver's readings name it and its step width through provenance (*via `euler`, h = 1/4*). The core reads 2401/4096 exactly and cannot know that the stream approximates a rate law, so the label comes from the call, not from the number
+- [ ] Imports by GitHub owner, repository, path and pinned commit, kept as a local copy, as installed views are. Spans name the file they come from, so provenance and stepping cross the import
+- [ ] Imported code is ISN only. A native solver would bypass provenance, stepping and the diff tests; ISN can do no I/O and the host's step budget bounds it, so an import needs no trust
+- [ ] Solver reads grow linearly with the number of steps. On `main`, forward Euler costs 505 µs a step at 256 steps and 6,201 µs at 4,096, against a steady 13 µs for plain chains: a stream that calls its own input carries every enclosing scope in its memo key
 
 ## II. Benchmarks
 
@@ -197,7 +209,9 @@ Lean 4 proofs in `proofs/`, one file per section of README VIII:
 - **Points-only lists.** They are exempt from the gap and sink warnings. Whether a list that is read between its points deserves a warning of its own.
 - **Units.** `m` for metre collides with `m` for mass. Whether dimension types belong in the core, in the standard library, or nowhere.
 - **List literals.** A shorthand such as `(4, 7, 1)` for a list stream, if hand-written lists prove common. The catch is that `(4)` is already just 4.
-- **Solvers.** `solve` and `integrate` as libraries, labelled approximate where they are.
+- **Approximate arithmetic.** Only `exp`, `sin`, `cos` and `sqrt` make approximate numbers, and an exact solver's fractions grow with every step: 6,783 characters after 1,024 Euler steps. How a solver asks for floating point without new syntax; a native `approx(x)` is one option.
+- **Names across imports.** Whether two imports that define the same name are an error, or are told apart by the import.
+- **`solve`.** Algebraic loops are errors in the core. Whether a library `solve` for them can be written in ISN, as `euler` integrates a rate law.
 - **Readability.** How to test the claim that placement reads faster than conditional logic, and at what scale it stops holding.
 - **Inferring views.** Sketching a picture and inferring the view that draws it needs a space of candidate views and a rule for choosing among them, both picked by hand. Held until that space can be derived.
 - **Gestures.** Whether copy, map to a key, draw the axis and scope a span suffice for the six pictures in III, or a further gesture is needed. Any addition must write an existing construct, not a hand-picked transform.
