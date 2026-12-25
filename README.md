@@ -13,7 +13,7 @@ Perhaps the divergence is a consequence of the notations themselves. If both fie
 
 What follows is that notation: **ISN** (Interval-Scoped Notation), a declarative notation for hybrid continuous-discrete streams, and a strict language derived from it.
 
-**Status.** This document is the specification, and the reference implementation in Rust reads it. `isn check` reports errors, and `isn json` returns [readings](#g-reading) with their [provenance](#g-provenance) ([XI.A](#xia-the-toolchain)). A program below that a test reads carries a *Tested by* link to that test in [tests/readme.rs](tests/readme.rs), so a tested reading cannot drift from the reader. Warnings, hints, info and the queries of [VII.F](#viif-queries) are specified but not built, and the [roadmap](ROADMAP.md) separates what is specified from what is implemented and tested. Two companion projects will build on it: **VISN**, views written in ISN's own syntax, and a **workbench** for editing, scrubbing and inspecting both ([XI](#xi-ecosystem-and-roadmap)).
+**Status.** This document is the specification, and the reference implementation in Rust reads it. `isn check` reports errors, and `isn json` returns [readings](#g-reading) with their [provenance](#g-provenance) ([XI.A](#xia-the-toolchain)). A program below that a test reads carries a *Tested by* link to that test in [tests/readme.rs](tests/readme.rs), so a tested reading cannot drift from the reader. Warnings, hints, info and the queries of [VII.F](#viif-queries) are specified but not built, and the [roadmap](ROADMAP.md) separates what is specified from what is implemented and tested. Two companion projects build on it: **VISN**, views written in ISN's own syntax, whose vocabulary and scene format are built in [umayl/visn](https://github.com/umayl/visn); and a **workbench** for editing, scrubbing and inspecting both, which is planned ([XI](#xi-ecosystem-and-roadmap)).
 
 ## Contents
 
@@ -988,6 +988,9 @@ engine_off() {
 
 *After landing, the engine is off*: `engine_off` reads 1 wherever the engine runs after `landed`, a free name until bound. A monitor is an ordinary stream, with readings, provenance and [diagnostics](#g-diagnostic) like any other. When two requirements set the same output, ISN settles the overlap silently by order, as it settles any overlap; the requirements [profile](#g-profile) turns such overlaps into errors ([VII.H](#viih-profiles)).
 
+[fret_fsm.isn](examples/fret_fsm.isn) writes the 13 requirements of the finite-state-machine case study in NASA's FRET this way, each a condition with one of three timings: *always*, *for 5 ticks* or *within 5 ticks*. Each monitor agrees with the past-time formula FRET generates for it, checked three ways. Every condition agrees on a representative of every class of input values its comparisons with constants can tell apart. Every timing agrees on every sequence of condition values up to the length at which two machines of their sizes must differ, if they differ at all. Every whole monitor agrees on every trace of length 1 to 3.
+<sub>Tested by [`fret_fsm_conditions_agree_with_fret`](tests/demos.rs#L858-L878) · [`fret_fsm_timings_agree_with_fret`](tests/demos.rs#L881-L928) · [`fret_fsm_monitors_agree_with_fret_on_every_short_trace`](tests/demos.rs#L937-L967)</sub>
+
 <sub>[← IV. Free names and units](#iv-free-names-and-units) · [↑ contents](#contents) · [VI. Shorthands →](#vi-shorthands)</sub>
 
 ## VI. Shorthands
@@ -1828,6 +1831,9 @@ At a coordinate $`t`$ that is not whole, each read steps back by 1 until it land
 
 The same move states open problems. A stream that steps the Collatz map from $`n`$ and reads *no value* on reaching 1 does so for every $`n`$ exactly when the Collatz conjecture holds. This is why *ever / never* in [VII.F](#viif-queries) has a third answer, *unproven*.
 
+**Run.** [two_counters_halts.isn](examples/two_counters_halts.isn) writes this construction for a machine that sets $`A`$ to 3, moves it into $`B`$ one unit at a time and halts after 10 steps. `q`, `a` and `b` match a direct simulation, and `probe` reads 0 before step 10 and *no value* from step 10 on. [two_counters_runs.isn](examples/two_counters_runs.isn) is a machine that never halts. It matches the simulation for 100 steps, and a search for its halting step, written in ISN, ends *unfinished* when the budget runs out, never with a wrong answer. [collatz.isn](examples/collatz.isn) is the Collatz stream. Every start from 1 to 1000 reaches 1 in the number of steps a direct computation gives; the longest, from 871, takes 178. Beyond 1000 the answer is *unproven*. For now the test says so, because the *ever / never* query is not built.
+<sub>Tested by [`two_counters_halting_machine`](tests/demos.rs#L135-L156) · [`two_counters_machine_that_runs`](tests/demos.rs#L168-L198) · [`collatz_every_start_up_to_the_horizon_reaches_one`](tests/demos.rs#L228-L274)</sub>
+
 ### VIII.J. Static checks are exact
 
 **Claim.** Suppose that, after clipping, a stream's scope endpoints are either all constants, or all the same anchor plus constants; $`\pm\infty`$ may appear in either case. Then never-wins, gaps and overlaps are decided exactly for every finite anchor at once, in $`O(n \log n)`$ time per key.
@@ -2100,6 +2106,6 @@ Whether that holds at industrial scale, and whether people really read it faster
 
 ## Acknowledgements
 
-The interval-scoped notation, its container syntax and its priority rules were conceived independently, from first principles, as a response to the visual overhead, hidden discontinuities and structural ambiguities of traditional calculus pedagogy. The related systems in [IX](#ix-related-work) were consulted afterwards, to place the design and to borrow test cases. The Mars Polar Lander account in [VII.F](#viif-queries) follows NASA's public lesson learned.
+The interval-scoped notation, its container syntax and its priority rules were conceived independently, from first principles, as a response to the visual overhead, hidden discontinuities and structural ambiguities of traditional calculus pedagogy. The related systems in [IX](#ix-related-work) were consulted afterwards, to place the design and to borrow test cases. The Mars Polar Lander account in [VII.F](#viif-queries) follows NASA's public lesson learned. The requirements and formulas behind [fret_fsm.isn](examples/fret_fsm.isn) come from the finite-state-machine case study of NASA's [FRET](https://github.com/NASA-SW-VnV/fret) (Apache-2.0), quoted with attribution; no FRET files are included.
 
 <sub>[← Conclusion](#conclusion) · [↑ contents](#contents)</sub>

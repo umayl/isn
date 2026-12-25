@@ -127,9 +127,9 @@ Each reading in the README becomes a test, so the document cannot drift from the
 
 Each of these was explored in a throwaway harness during design. The claims they support enter the README as results only once the reference implementation reproduces them:
 
-- [ ] The two-counter construction of README VIII.I, run on a machine that halts and one that does not
-- [ ] A Collatz probe checked up to a horizon, reported as *unproven* beyond it
-- [ ] Requirements monitors for NASA's FRET finite-state-machine case study, compared against FRET's own formulas
+- [x] The two-counter construction of README VIII.I, run on a machine that halts and one that does not: [examples/two_counters_halts.isn](examples/two_counters_halts.isn), [examples/two_counters_runs.isn](examples/two_counters_runs.isn). Tested by `two_counters_halting_machine` and `two_counters_machine_that_runs` in tests/demos.rs
+- [x] A Collatz probe checked up to a horizon, reported as *unproven* beyond it (by the test, until the *ever / never* query of README VII.F exists): [examples/collatz.isn](examples/collatz.isn). Tested by `collatz_every_start_up_to_the_horizon_reaches_one`
+- [x] Requirements monitors for NASA's FRET finite-state-machine case study, compared against FRET's own formulas: [examples/fret_fsm.isn](examples/fret_fsm.isn). Tested by `fret_fsm_conditions_agree_with_fret`, `fret_fsm_timings_agree_with_fret` and `fret_fsm_monitors_agree_with_fret_on_every_short_trace`
 - [ ] A static check for conflicting requirements from scope endpoints alone
 
 ### I.I. Libraries and solvers
