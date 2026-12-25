@@ -12,13 +12,14 @@ pub fn readme() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md")).unwrap()
 }
 
-/// Every ```text block, with the README line of its first line.
-pub fn text_blocks(readme: &str) -> Vec<Block> {
+/// Every block fenced as ```lang, with the README line of its first line.
+pub fn fenced_blocks(readme: &str, lang: &str) -> Vec<Block> {
+    let open = format!("```{lang}");
     let mut out = Vec::new();
     let mut cur: Option<Block> = None;
     for (i, line) in readme.lines().enumerate() {
         match &mut cur {
-            None if line.trim_start() == "```text" => cur = Some(Block { line: i + 2, text: String::new() }),
+            None if line.trim_start() == open => cur = Some(Block { line: i + 2, text: String::new() }),
             Some(_) if line.trim_start() == "```" => out.push(cur.take().unwrap()),
             Some(b) => {
                 b.text.push_str(line);
@@ -30,10 +31,28 @@ pub fn text_blocks(readme: &str) -> Vec<Block> {
     out
 }
 
-/// Blocks that are not ISN programs: the grammar, the read algorithm in pseudo-code, and checker output.
+/// Every ```text block: the grammar, the read algorithm in pseudo-code, and checker output.
+pub fn text_blocks(readme: &str) -> Vec<Block> {
+    fenced_blocks(readme, "text")
+}
+
+/// Every ```isn program.
+pub fn isn_blocks(readme: &str) -> Vec<Block> {
+    fenced_blocks(readme, "isn").into_iter().filter(is_program).collect()
+}
+
+/// Blocks that are not ISN programs: the grammar, the read algorithm in pseudo-code, and the
+/// output of the command line.
 fn is_program(b: &Block) -> bool {
     let first = b.text.trim_start();
-    !["/*", "read(", "error:", "warning:", "hint:", "info:"].iter().any(|p| first.starts_with(p))
+    !["/*", "read(", "usage:", "error:", "warning:", "hint:", "info:"].iter().any(|p| first.starts_with(p))
+}
+
+#[test]
+fn no_program_hides_in_a_text_fence() {
+    let readme = readme();
+    let hidden: Vec<usize> = text_blocks(&readme).iter().filter(|b| is_program(b)).map(|b| b.line).collect();
+    assert!(hidden.is_empty(), "```text blocks at README lines {hidden:?} look like programs: fence them as ```isn");
 }
 
 #[test]
@@ -41,7 +60,7 @@ fn every_program_in_the_readme_parses() {
     let readme = readme();
     let mut failures = String::new();
     let mut count = 0;
-    for b in text_blocks(&readme).iter().filter(|b| is_program(b)) {
+    for b in isn_blocks(&readme).iter() {
         count += 1;
         let p = parse(&b.text);
         if !p.diags.is_empty() {
@@ -62,22 +81,83 @@ fn the_readme_grammar_is_isn_ebnf() {
     assert_eq!(block.text.trim_end(), ebnf.replace("\r\n", "\n").trim_end());
 }
 
+/// build_readme.py writes a "Tested by" link under each block a test reads. A test edited without
+/// rebuilding the README moves its lines, and this catches the stale link.
+#[test]
+fn every_tested_by_link_points_at_its_test() {
+    let readme = readme();
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/readme.rs")).unwrap();
+    let src: Vec<&str> = src.lines().collect();
+    let mut links = 0;
+    for piece in readme.split("[`").skip(1) {
+        let Some((name, rest)) = piece.split_once("`](tests/readme.rs#L") else { continue };
+        let (lo, hi) = rest.split_once(')').unwrap().0.split_once("-L").unwrap();
+        let (lo, hi): (usize, usize) = (lo.parse().unwrap(), hi.parse().unwrap());
+        let stale = "README.md is stale: run build_readme.py";
+        assert!(src[lo - 1].starts_with(&format!("fn {name}(")), "`{name}` is not at line {lo}. {stale}");
+        assert_eq!(src[hi - 1], "}", "`{name}` does not end at line {hi}. {stale}");
+        links += 1;
+    }
+    assert!(links >= 20, "found only {links} test links");
+}
+
 // ---- readings ----
 
+use isn::api::{Request, respond};
 use isn::desugar::{compile, lower_value};
+use isn::diag::render;
 use isn::num::Num;
 use isn::parse::parse_value;
 use isn::read::{Reading, line_of, read};
+use std::io::Write;
+use std::process::{Command, Stdio};
 
-/// The README block whose first line starts with `first` and which contains `has`.
-fn block(first: &str, has: &str) -> String {
-    let readme = readme();
-    let found: Vec<Block> = text_blocks(&readme)
+/// The one README block in `blocks` whose first line starts with `first` and which contains `has`.
+/// build_readme.py finds the same block, to link it to the test that reads it.
+fn fetch(blocks: Vec<Block>, lang: &str, first: &str, has: &str) -> String {
+    let found: Vec<Block> = blocks
         .into_iter()
         .filter(|b| b.text.lines().next().is_some_and(|l| l.starts_with(first)) && b.text.contains(has))
         .collect();
-    assert_eq!(found.len(), 1, "expected one README block starting `{first}` containing `{has}`");
+    assert_eq!(found.len(), 1, "expected one ```{lang} block starting `{first}` containing `{has}`");
     found.into_iter().next().unwrap().text
+}
+
+/// The ```isn program that starts with `first` and contains `has`.
+fn block(first: &str, has: &str) -> String {
+    fetch(isn_blocks(&readme()), "isn", first, has)
+}
+
+/// The ```text block that starts with `first` and contains `has`, without its final line break.
+fn text_block(first: &str, has: &str) -> String {
+    fetch(text_blocks(&readme()), "text", first, has).trim_end().to_string()
+}
+
+/// The ```json block that starts with `first` and contains `has`, parsed.
+fn json_block(first: &str, has: &str) -> serde_json::Value {
+    let text = fetch(fenced_blocks(&readme(), "json"), "json", first, has);
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("```json block `{first}`: {e}"))
+}
+
+/// The notation's Unicode, spelled in the language's ASCII (README VII.A).
+fn ascii(src: &str) -> String {
+    [("⇒", "=>"), ("ₜ", "_t"), ("·", "*"), ("²", "^2"), ("∞", "inf"), ("−", "-")]
+        .iter()
+        .fold(src.to_string(), |s, (u, a)| s.replace(u, a))
+}
+
+/// What `isn check` prints for `src` as the file `file`.
+fn checked(file: &str, src: &str) -> String {
+    let (_, diags) = compile(src);
+    assert!(!diags.is_empty(), "{file} has no errors");
+    render_all(&diags, &Source::new(file, src)).trim_end().to_string()
+}
+
+/// The error a read ends in, rendered as `isn check` renders a diagnostic.
+fn report(file: &str, src: &str, query: &str, at: &str) -> String {
+    let r = reading(src, query, at);
+    let d = r.to_diagnostic().unwrap_or_else(|| panic!("`{query}` at {at} is not an error: {r}"));
+    render(&d, &Source::new(file, src)).trim_end().to_string()
 }
 
 fn reading(src: &str, query: &str, at: &str) -> Reading {
@@ -135,6 +215,49 @@ fn ii_b_signal() {
 }
 
 #[test]
+fn ii_b_1_streams_are_passive() {
+    let src = format!("{}\n{}", block("signal()", ""), block("ahead()", ""));
+    for (at, signal, ahead) in [("-2", "0", "0"), ("-1", "0", "1"), ("2", "1", "2"), ("4", "1", "1"), ("4.5", "1", "0")] {
+        check(&src, "signal", &[(at, signal)]);
+        check(&src, "ahead", &[(at, ahead)]);
+    }
+}
+
+#[test]
+fn ii_b_2_every_value_has_a_scope() {
+    assert_eq!(checked("bad.isn", "bad() {\n    3,\n}\n"), text_block("error: expected an entry, found a number", ""));
+    check(&block("flat()", ""), "flat", &[("-1", "0"), ("0", "0"), ("2", "0"), ("5", "0")]);
+}
+
+#[test]
+fn ii_b_3_the_name_value_shorthand() {
+    let limits = block("limit: 40", "limit2()");
+    for at in ["-inf", "-5", "0", "1000", "inf"] {
+        check(&limits, "limit", &[(at, "40")]);
+        check(&limits, "limit2", &[(at, "40")]);
+    }
+    let open = "{ state: open, alarm: on }";
+    check(&block("door()", ""), "door", &[("1", "{ state: closed }"), ("2", open), ("3", open), ("4", open), ("5", "{ state: closed }")]);
+    let mark = block("mark(xₜ)", "");
+    let tagged = mark.replace("[xₜ] : 1", "xₜ: 1");
+    assert_ne!(tagged, mark);
+    assert_eq!(checked("mark.isn", &tagged), text_block("error: a definition name takes no subscript", ""));
+    check(&mark, "mark(2_t)", &[("2", "1"), ("1", "no value"), ("2.5", "no value")]);
+}
+
+#[test]
+fn ii_b_4_lists() {
+    let xs = block("xs()", "");
+    check(&xs, "xs", &[("2", "4"), ("2.5", "no value"), ("5", "no value")]);
+    let nth = format!("{xs}\n{}", block("nth(list, i)", ""));
+    check(&nth, "nth(xs, 2)", &[("0", "4")]);
+    check(&nth, "nth(xs, 2.5)", &[("0", "no value")]);
+    check(&nth, "nth(xs, 7)", &[("0", "no value")]);
+    let top = format!("{}\n{}", block("top()", ""), block("nth(list, i)", ""));
+    assert_eq!(report("top.isn", &top, "top", "0"), text_block("error: `nth` takes 2 inputs", ""));
+}
+
+#[test]
 fn ii_c_later_wins_per_key() {
     let s = block("s()", "mass: full");
     check(&s, "s", &[
@@ -148,7 +271,9 @@ fn ii_c_later_wins_per_key() {
 fn ii_c_top_down_at_the_same_coordinate() {
     let b = block("boost()", "");
     check(&b, "boost", &[("-1", "2"), ("0", "20"), ("0.5", "20"), ("1", "20"), ("2", "2")]);
-    check("a() {\n    [=>] : a(t) + 1,\n}\n", "a", &[("0", "error: `a` reads itself at the coordinate it is defining")]);
+    let lone = b.replace("    [⇒] : 2,\n", "");
+    assert_ne!(lone, b);
+    check(&lone, "boost", &[("0.5", "error: `boost` reads itself at the coordinate it is defining"), ("2", "no value")]);
 }
 
 #[test]
@@ -169,12 +294,69 @@ fn ii_d_undefined_and_the_catcher() {
 fn ii_d_an_undefined_endpoint() {
     let ramp = block("ramp()", "");
     check(&ramp, "ramp", &[("3", "undefined (unknown coverage)"), ("5", "undefined (unknown coverage)"), ("6", "0")]);
+    let r = reading(&ramp, "ramp", "3");
+    assert!(matches!(&r, Reading::Unknown { endpoint } if ramp[endpoint.start..endpoint.end].starts_with("undefined")), "{r}");
 }
 
 #[test]
 fn ii_e_nesting() {
     let late = block("velocity(xₜ, v)", "late(");
     check(&late, "late(0_t)", &[("0.5", "{}"), ("1.5", "{ velocity: falling }"), ("3", "no value")]);
+}
+
+#[test]
+fn ii_f_values() {
+    let readme = readme();
+    let table = readme.split("| Written | Reads | Because |").nth(1).unwrap().split("\n\n").next().unwrap();
+    let rows: Vec<(String, String)> = table
+        .lines()
+        .skip(2)
+        .map(|l| {
+            let cells: Vec<&str> = l.split('`').collect();
+            (ascii(cells[1]), cells[3].to_string())
+        })
+        .collect();
+    assert_eq!(rows.len(), 8);
+    for (written, reads) in &rows {
+        for at in ["0", "-7", "1000"] {
+            check("", written, &[(at, reads)]);
+        }
+    }
+    let tick = block("tick()", "");
+    check(&tick, "tick(0.1_t + 0.2_t)", &[("0", "1")]);
+    check(&tick, "tick", &[("0.3", "1"), ("0.30000000000000004", "0")]);
+    check("", "sqrt(4)", &[("0", "≈2")]);
+    check("", "sqrt(2)^2", &[("0", "≈2.000000e0")]);
+    for (src, why) in [("-inf + inf", "-∞ + ∞"), ("1/0", "division by zero"), ("0*inf", "0·∞")] {
+        let e = format!("e() {{\n    [=>] : {src},\n}}\n");
+        let r = reading(&e, "e", "0");
+        assert!(r.to_string().starts_with("error:"), "{src}: {r}");
+        assert!(report("e.isn", &e, "e", "0").contains(why), "{src}");
+    }
+    let glow = block("glow()", "");
+    let progress = glow.replace("0.6 ⇒ 1.0", "progress");
+    assert_ne!(progress, glow);
+    let rows = [("0", "0", "0.6"), ("0.5", "0.25", "0.7"), ("1", "0.5", "0.8"), ("2", "1", "1"), ("3", "no value", "no value")];
+    for (at, p, g) in rows {
+        check(&progress, "glow", &[(at, p)]);
+        check(&glow, "glow", &[(at, g)]);
+    }
+}
+
+#[test]
+fn iii_a_inputs() {
+    let src = block("velocity(xₜ, v)", "odometer(");
+    let rows = [
+        ("velocity(2_t, 3)", ["no value", "3", "3"]),
+        ("velocity(2_t, falling)", ["no value", "falling", "falling"]),
+        ("velocity(0_t, t)", ["1", "2", "5"]),
+        ("odometer(2_t, 3)", ["no value", "0", "9"]),
+    ];
+    for (call, readings) in rows {
+        for (at, want) in ["1", "2", "5"].into_iter().zip(readings) {
+            check(&src, call, &[(at, want)]);
+        }
+    }
 }
 
 #[test]
@@ -196,6 +378,10 @@ fn iii_b_reading_behind_and_ahead() {
 fn iii_b_recurrence() {
     let x = block("x(aₜ)", "");
     check(&x, "x(1_t)", &[("1.5", "1"), ("2", "1.5"), ("2.5", "1.5"), ("3.5", "1.75")]);
+    // The direction error is not reported yet: the flipped shift reads until the budget runs out.
+    let flipped = x.replace("x(aₜ + 1ₜ)/2", "x(aₜ - 1ₜ)/2");
+    assert_ne!(flipped, x);
+    assert!(matches!(reading(&flipped, "x(1_t)", "2"), Reading::Unfinished { .. }));
 }
 
 #[test]
@@ -206,12 +392,59 @@ fn iii_c_cycles_and_totals() {
     check(&total, "total", &[("0", "3"), ("1", "4"), ("2", "8"), ("3", "9"), ("4", "14")]);
     let r = reading(&total, "total", "5");
     assert!(r.to_string().starts_with("error: `xs(t)` has no value here"), "{r}");
+    let alone = format!("{}\n{}", block("total()", ""), block("xs()", ""));
+    let Reading::Value { from: Some(s), .. } = reading(&alone, "total", "2") else { panic!() };
+    assert_eq!(line_of(&alone, s.start), 3, "VII.F: `total` at 2 is supplied by its line 3");
 }
 
 #[test]
-fn iii_d_what_never_finishes() {
-    let m = "m() {\n    [0_t =>] : m(t - 1_t) + 1,\n}\n";
-    assert!(reading(m, "m", "0").to_string().starts_with("error: `m(t - 1_t)` has no value here"));
+fn iii_d_1_same_instant_loops() {
+    let a = block("a()", "a(t) + 1");
+    let printed = text_block("error: `a` reads itself", "");
+    for at in ["0", "5", "-1000"] {
+        assert_eq!(report("loop.isn", &a, "a", at), printed, "at {at}");
+    }
+}
+
+#[test]
+fn iii_d_2_missing_bases() {
+    let m = block("m()", "m(t - 1ₜ)");
+    let count = block("count()", "");
+    assert_eq!(report("m.isn", &m, "m", "3"), text_block("error: `m(t - 1ₜ)` has no value here", ""));
+    let rows = [("-1", "no value", "0"), ("0", "error", "1"), ("2.5", "error", "3"), ("3", "error", "4"), ("100", "error", "101")];
+    for (at, of_m, of_count) in rows {
+        let got = reading(&m, "m", at).to_string();
+        assert!(got.starts_with(of_m), "`m` at {at}: {got}");
+        check(&count, "count", &[(at, of_count)]);
+    }
+    assert!(report("m.isn", &m, "m", "2.5").contains("`m` has no value at -0.5"));
+}
+
+#[test]
+fn iii_d_3_loops_through_other_streams() {
+    let pq = block("p()", "p(t)");
+    assert_eq!(report("pq.isn", &pq, "p", "0"), text_block("error: a loop at one coordinate", ""));
+    check(&pq, "q", &[("7", "error: a loop at one coordinate: reading `q` at 7 needs itself")]);
+}
+
+#[test]
+fn iii_d_4_chains_that_run_forever() {
+    let endless = block("ping()", "[⇒] : pong(t + 1ₜ),\n}");
+    check(&endless, "ping", &[("0", "unfinished after 2001 steps")]);
+    let based = block("ping()", "done");
+    check(&based, "ping", &[("0", "done"), ("0.5", "done"), ("9.5", "done"), ("10", "done")]);
+    assert!(matches!(reading(&based, "ping", "-2000"), Reading::Unfinished { .. }));
+    let generous = |at: &str| {
+        let (prog, _) = compile(&based);
+        let q = lower_value(&parse_value("ping").0, &mut Vec::new());
+        let at = read(&prog, &lower_value(&parse_value(at).0, &mut Vec::new()), &Num::zero(), None).as_num().unwrap();
+        read(&prog, &q, &at, Some(10_000)).to_string()
+    };
+    assert_eq!(generous("-2000"), "done", "a host that allows more steps reads `done`");
+}
+
+#[test]
+fn iii_d_5_accumulation() {
     let drop = block("g: 9.8", "bounce(");
     check(&drop, "drop", &[
         ("0.5", "3.675"),
@@ -278,9 +511,6 @@ fn v_patterns() {
     check(&logic, "not(1)", &[("0", "0")]);
     check(&logic, "breaks(1, 0)", &[("0", "1")]);
     check(&logic, "breaks(1, 1)", &[("0", "0")]);
-    let pulse = block("pulse(", "");
-    check(&pulse, "pulse(2_t)", &[("2", "1"), ("3", "0")]);
-    check(&pulse, "pulse(inf_t)", &[("5", "0"), ("1000000", "0")]);
     let running = format!("{}\n{}", block("xs()", ""), block("running(", ""));
     check(&running, "running(xs, 0_t)", &[("0", "3"), ("1", "4"), ("2", "8"), ("2.5", "8"), ("3", "9"), ("4", "14")]);
     assert!(reading(&running, "running(xs, 0_t)", "5").to_string().starts_with("error:"));
@@ -290,6 +520,20 @@ fn v_patterns() {
     let turnstile = block("coin()", "turnstile");
     check(&turnstile, "turnstile", &[("1", "0"), ("2", "1"), ("3", "1"), ("4", "0"), ("5", "0")]);
     check(&block("engine_off()", ""), "engine_off", &[("5", "engine(5) if landed <= 5; 0 if landed > 5")]);
+}
+
+#[test]
+fn v_d_events() {
+    let pulse = block("pulse(", "");
+    check(&pulse, "pulse(2_t)", &[("1", "0"), ("2", "1"), ("3", "0")]);
+    check(&pulse, "pulse(inf_t)", &[("-5", "0"), ("5", "0"), ("1000000", "0")]);
+    let launch = block("launch(", "");
+    check(&launch, "launch(5_t)", &[("4", "waiting"), ("5", "ignition"), ("6", "waiting"), ("7", "liftoff")]);
+    check(&launch, "launch(inf_t)", &[("0", "waiting"), ("1000000", "waiting")]);
+    check(&launch, "launch(a_t)", &[(
+        "7",
+        "waiting if a < 5; liftoff if a = 5; waiting if 5 < a < 7; ignition if a = 7; waiting if a > 7",
+    )]);
 }
 
 #[test]
@@ -305,6 +549,120 @@ fn vi_the_long_form_reads_like_the_short_form() {
 }
 
 #[test]
+fn vii_c_a_value_is_a_scope_over_every_coordinate() {
+    let core = block("g()", "[-inf_t => inf_t] : 9.8");
+    for at in ["-inf", "-1000", "0", "2.5", "inf"] {
+        check(&core, "g", &[(at, "9.8")]);
+        check("g: 9.8\n", "g", &[(at, "9.8")]);
+    }
+}
+
+#[test]
+fn vii_g_errors_before_any_read() {
+    let bounce = "bounce(x_t, v) {\n    [x_t => x_t + (2v/g)_t] : v*(t - x) - g*(t - x)^2/2,\n}\n";
+    assert_eq!(checked("bounce.isn", bounce), text_block("error: `2v` is not a product", ""));
+    let rate = "rate() {\n    [=>] : a/2v,\n}\n";
+    assert_eq!(checked("rate.isn", rate), text_block("error: `a/2v` can be read two ways", ""));
+    assert_eq!(checked("twice.isn", "a: 1\na: 2\n"), text_block("error: `a` is defined twice", ""));
+}
+
+#[test]
+fn vii_g_every_error_code_in_the_table() {
+    let examples = [
+        ("syntax", "s() {\n    [=>] 1,\n}\n"),
+        ("unknown-character", "f: §\n"),
+        ("juxtaposition", "f: 2v\n"),
+        ("ambiguous-division", "f: a/2v\n"),
+        ("tagged-definition", "mark() {\n    x_t: 1,\n}\n"),
+        ("reserved-name", "t: 1\n"),
+        ("defined-twice", "a: 1\na: 2\n"),
+        ("duplicate-input", "f(a, a) {\n    [=>] : a,\n}\n"),
+        ("scoped-entry-in-block", "s() {\n    [=>] : {\n        [0_t] : 1,\n    },\n}\n"),
+    ];
+    for (code, src) in examples {
+        let (_, diags) = compile(src);
+        assert!(diags.iter().any(|d| d.code == code), "{code}: {}", render_all(&diags, &Source::new("t.isn", src)));
+    }
+    let edge = "edge() {\n    [=>] : -inf + inf,\n}\n";
+    assert_eq!(reading(edge, "edge", "0").to_diagnostic().unwrap().code, "read");
+    let readme = readme();
+    let table = readme.split("| Code | Raised by | Example |").nth(1).unwrap().split("\n\n").next().unwrap();
+    let listed: Vec<&str> = table.lines().skip(2).map(|l| l.split('`').nth(1).unwrap()).collect();
+    let tested: Vec<&str> = examples.iter().map(|(c, _)| *c).chain(["read"]).collect();
+    assert_eq!(listed, tested, "the VII.G table lists exactly the codes tested here");
+}
+
+#[test]
+fn vii_g_errors_found_by_a_read() {
+    let edge = "edge() {\n    [=>] : -inf + inf,\n}\n";
+    assert_eq!(report("edge.isn", edge, "edge", "0"), text_block("error: `-inf + inf` has no meaning", ""));
+    let sum = format!(
+        "{}\n{}\nsum() {{\n    [=>] : running(xs(t), 0_t),\n}}\n",
+        ascii(&block("running(", "")),
+        ascii(&block("xs()", "")),
+    );
+    assert_eq!(report("sum.isn", &sum, "sum", "0"), text_block("error: `f` is a number and cannot be called", ""));
+}
+
+#[test]
+fn viii_f_the_merge_needs_both_conditions() {
+    let self_read = format!("{}\n{}", block("pair()", ""), block("merged()", ""));
+    for (at, pair, merged) in [("0.5", "8", "8"), ("1", "9", "8"), ("1.5", "8", "8")] {
+        check(&self_read, "pair", &[(at, pair)]);
+        check(&self_read, "merged", &[(at, merged)]);
+    }
+    let progress = format!("{}\n{}", block("split()", ""), block("joined()", ""));
+    for (at, split, joined) in [("0.5", "0.5", "0.25"), ("1", "0", "0.5"), ("1.5", "0.5", "0.75")] {
+        check(&progress, "split", &[(at, split)]);
+        check(&progress, "joined", &[(at, joined)]);
+    }
+}
+
+#[test]
+fn xi_a_the_toolchain() {
+    let isn = |args: &[&str], stdin: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_isn"))
+            .args(args)
+            .current_dir(env!("CARGO_TARGET_TMPDIR"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let usage = isn(&[], "");
+    assert_eq!(usage.status.code(), Some(2));
+    assert_eq!(String::from_utf8(usage.stderr).unwrap().trim_end(), text_block("usage: isn check FILE", ""));
+
+    let rate = "rate() {\n    [=>] : a/2v,\n}\n";
+    std::fs::write(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("rate.isn"), rate).unwrap();
+    let out = isn(&["check", "rate.isn"], "");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim_end(), text_block("error: `a/2v` can be read two ways", ""));
+
+    let request = json_block("{\"source\"", "signal");
+    assert_eq!(request["source"], block("signal()", ""), "the request reads `signal` of II.B");
+    let response = json_block("{", "\"isn_json\"");
+    let req: Request = serde_json::from_value(request.clone()).unwrap();
+    assert_eq!(serde_json::to_value(respond(&req)).unwrap(), response);
+    let out = isn(&["json"], &request.to_string());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(), response);
+}
+
+#[test]
+fn xi_b_visn() {
+    let view = block("ball_view(", "");
+    check(&view, "ball_view(0_t)", &[
+        ("1", "{ mark: dot, y: height(1), fill: mint }"),
+        ("2", "{ mark: dot, y: height(2), fill: red }"),
+        ("3", "{ mark: dot, y: height(3), fill: mint }"),
+    ]);
+}
+
+#[test]
 fn roadmap_direction_left_to_the_budget() {
     let s = "s(a_t) {\n    [a_t + 1_t =>] : s(a_t - 1_t),\n    [a_t + 2_t] : 1,\n}\n";
     check(s, "s(0_t)", &[("1", "1"), ("2", "1")]);
@@ -314,12 +672,4 @@ fn roadmap_direction_left_to_the_budget() {
 #[test]
 fn roadmap_blocks_after_a_plain_value() {
     check("s() {\n    [=>] : {a: 1},\n    [0_t =>] : 0,\n    [1_t =>] : {b: 2},\n}\n", "s", &[("1", "{ b: 2 }"), ("0", "0"), ("-1", "{ a: 1 }")]);
-}
-
-#[test]
-fn roadmap_a_cycle_through_two_streams_is_unfinished() {
-    let src = "a() {\n    [=>] : b(t + 1_t),\n}\n\nb() {\n    [=>] : a(t + 1_t),\n}\n";
-    assert!(matches!(reading(src, "a", "0"), Reading::Unfinished { .. }));
-    let same = "p() {\n    [=>] : q(t),\n}\n\nq() {\n    [=>] : p(t),\n}\n";
-    assert!(reading(same, "p", "0").to_string().starts_with("error: a loop at one coordinate"));
 }

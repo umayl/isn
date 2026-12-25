@@ -29,7 +29,7 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 ### I.A. Parse
 
 - [x] Grammar in W3C EBNF: [isn.ebnf](isn.ebnf)
-- [ ] A test that README section VII.B shows exactly the text of `isn.ebnf`
+- [x] A test that README section VII.B shows exactly the text of `isn.ebnf`
 - [ ] Lexer for ASCII and Unicode spellings (`=>`/`⇒`, `_t`/`ₜ`, `inf`/`∞`, `*`/`·`, `-`/`−`, `^2`/`²`), with source offsets for every token
 - [ ] Repeated `_t` split off as tags; no name ending in `_t`
 - [ ] Layout rules: a line break ends a top-level binding outside brackets; `(` at the start of a line never begins a call
@@ -42,21 +42,21 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 ### I.B. Read
 
 - [ ] Exact rational numbers and ±∞; meaningless results (`-inf + inf`, `1/0`, provisionally `0*inf`) as errors; approximate natives (`exp`, `sin`, `cos`, `sqrt`) labelled as approximate. Started in [src/num.rs](src/num.rs), untested
-- [ ] Scopes, omitted ends and clipping by the parent
-- [ ] Later wins, per key, with provenance for every value
-- [ ] Same-coordinate self-reads see only the entries above (`boost`)
-- [ ] Visibility per stream, not per file: a stream may call one defined below it
-- [ ] Nesting: children read at the parent's coordinate and clipped by its scope
-- [ ] Calls, anchors, shifted self-calls and streams passed by name
-- [ ] Free names kept as symbols; partial binding
-- [ ] Units as free names: products cancel, bindings convert, unlike sums stay symbolic
-- [ ] `undefined` as a declaration that claims its scope by order
-- [ ] `[undefinedₜ]` catches a coordinate with no value; `[⇒]` never does
-- [ ] An undefined endpoint makes readings inside its possible reach `undefined`, with the endpoint as provenance
-- [ ] A value that is only a read passes *no value* through; arithmetic on *no value* is an error naming the gap
-- [ ] Paths inside values (`a ⇒ b`, `progress`)
+- [x] Scopes, omitted ends and clipping by the parent
+- [x] Later wins, per key, with provenance for every value
+- [x] Same-coordinate self-reads see only the entries above (`boost`)
+- [x] Visibility per stream, not per file: a stream may call one defined below it
+- [x] Nesting: children read at the parent's coordinate and clipped by its scope
+- [x] Calls, anchors, shifted self-calls and streams passed by name
+- [x] Free names kept as symbols; partial binding
+- [x] Units as free names: products cancel, bindings convert, unlike sums stay symbolic
+- [x] `undefined` as a declaration that claims its scope by order
+- [x] `[undefinedₜ]` catches a coordinate with no value; `[⇒]` never does
+- [x] An undefined endpoint makes readings inside its possible reach `undefined`, with the endpoint as provenance
+- [x] A value that is only a read passes *no value* through; arithmetic on *no value* is an error naming the gap
+- [x] Paths inside values (`a ⇒ b`, `progress`)
 - [ ] Memoized reads, loop detection at one coordinate, and a host-supplied step budget that reports *unfinished*
-- [ ] Six outcomes, as in README VII.D: value, gap, `undefined`, unknown coverage, error, unfinished
+- [x] Six outcomes, as in README VII.D: value, gap, `undefined`, unknown coverage, error, unfinished
 
 ### I.C. Check
 
@@ -65,8 +65,8 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 - [ ] Hints, each offered only when its rewrite provably changes no reading: `[xₜ ⇒ xₜ + ∞ₜ]` for finite anchors, `[-∞ₜ ⇒ ∞ₜ]`, `[aₜ ⇒ aₜ]`, wrapper streams that are only constants, merging adjacent equal entries
 - [ ] Negative tests: no wrapper hint for `velocity(xₜ + 1ₜ, falling)` (it reads `{}` at x + 0.5); no merge hint for the two counterexamples in README VIII.F (9 against 8; 1/2 against 1/4); no point hint for `[undefinedₜ ⇒ undefinedₜ]`, which is not the catcher `[undefinedₜ]`
 - [ ] Direction errors only when no later entry covers part of the recursive scope: `s(a_t){[a_t+1_t=>]:s(a_t-1_t), [a_t+2_t]:1}` reports no error, reads 1 at a + 1 (through one self-call) and at a + 2, and ends as *unfinished* at a + 3
-- [ ] Block merging after a plain value: `[=>]:{a:1}, [0_t=>]:0, [1_t=>]:{b:2}` reads `{b:2}` at 1, not `{a:1, b:2}`
-- [ ] A cycle through two streams (`a` reads `b(t + 1ₜ)`, `b` reads `a(t + 1ₜ)`) ends as *unfinished* under the step budget, not as an error
+- [x] Block merging after a plain value: `[=>]:{a:1}, [0_t=>]:0, [1_t=>]:{b:2}` reads `{b:2}` at 1, not `{a:1, b:2}`
+- [x] A cycle through two streams (`a` reads `b(t + 1ₜ)`, `b` reads `a(t + 1ₜ)`) ends as *unfinished* under the step budget, not as an error
 - [ ] Info: free inputs; *behind* and *ahead* labels on shifted calls
 - [ ] Profiles that only reject or raise severity: `strict`, `requirements` (overlapping conflicting outputs are errors), `flight` (bounded look-back, every free name bound)
 - [ ] Exact checks by line sweep for constant and same-anchor endpoints; conditions on inputs otherwise
@@ -75,7 +75,7 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 
 ### I.D. Queries
 
-- [ ] read: value and winning line
+- [x] read: value and winning line
 - [ ] upflow: the dependency tree of a reading (README VII.D, `total` at 2)
 - [ ] downflow: every reading that depends on a line
 - [ ] read span: which coordinates of one stream another reads, tested on the Mars Polar Lander model (README VII.F)
@@ -101,11 +101,11 @@ An item is checked only when it is implemented **and** a test reproduces the beh
 
 Each reading in the README becomes a test, so the document cannot drift from the implementation:
 
-- [ ] I: the ball and its provenance column
-- [ ] II: `signal`; the per-key table; `boost`; `sensor`, `yaw` and `ramp`; `late`; exact `0.1 + 0.2`; operator precedence (`-x²`, `2^3^2`)
+- [x] I: the ball and its provenance column
+- [x] II: `signal`; the per-key table; `boost`; `sensor`, `yaw` and `ramp`; `late`; exact `0.1 + 0.2`; operator precedence (`-x²`, `2^3^2`)
 - [ ] III: reading behind and ahead; the recurrence `x`; the direction table; `light`; `total` and its error at 5; the same-coordinate loop; the missing base; `drop` and `bounce`, with and without the rest scope
-- [ ] IV: free names and partial binding; the split on `drop`; `patient`; units, including `lbf`
-- [ ] V: every pattern, on exact boundaries
+- [x] IV: free names and partial binding; the split on `drop`; `patient`; units, including `lbf`
+- [x] V: every pattern, on exact boundaries
 - [ ] VI: the long and short ball read the same at every coordinate; each hint row
 - [ ] VII: every diagnostic in VII.G, reproduced exactly; the six outcomes in VII.D; the trace tree; the read span in VII.F
 - [ ] VIII: the counterexamples in F; the construction in H; a small machine through the construction in I
@@ -156,7 +156,7 @@ Design-time harness notes, recorded so they can be checked, not claimed. A bit-p
 Built after the workbench, in `umayl/vscode-isn`. Every colour, squiggle and hover comes from the Rust core, so an editor shows exactly what the workbench shows and never runs a second idea of the language.
 
 - [ ] `isn.tmLanguage.json`: a TextMate grammar for `.isn` (scopes, the arrow, tags, numbers, keywords, comments, both spellings), shared by the extension, the highlighter on `isn-lang.org` and, later, GitHub
-- [ ] README code fences marked `isn` instead of `text`, so they highlight as soon as a highlighter knows the language
+- [x] README code fences marked `isn` instead of `text`, so they highlight as soon as a highlighter knows the language
 - [ ] Extension: highlighting, Unicode display of ASCII source with source offsets kept, and diagnostics and quick fixes from `isn json` ([docs/json.md](docs/json.md))
 - [ ] Language server over the core: semantic tokens that tell streams, anchors, value inputs, free names, block keys and `undefined` apart, and dim entries that never win
 - [ ] Hover and navigation: the reading at a coordinate, the line that won it, and go-to on the winning declaration
