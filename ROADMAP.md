@@ -10,7 +10,7 @@ ISN is specified in the [README](README.md), and its grammar in [isn.ebnf](isn.e
 | `umayl/isn` | the specification, the grammar, the reference implementation (a Rust library and command-line tool) and the proofs | nothing |
 | `umayl/visn` | VISN, a visual vocabulary written in ISN's own syntax, and the code that turns a description into a scene | `isn` |
 | `umayl/isn-workbench` | the workbench, a Flutter application for desktop and the web over the Rust cores | `isn`, `visn` |
-| `umayl/vscode-isn` | the Visual Studio Code extension: the grammar now, the rest after the workbench | `isn` |
+| `umayl/vscode-isn` | the Visual Studio Code extension: grammar and language-server client | `isn` |
 
 An item is checked only when it is implemented **and** a test reproduces the behaviour the specification describes.
 
@@ -207,7 +207,7 @@ In `umayl/vscode-isn`. The grammar came first. The core's JSON boundary now prov
 - [ ] Semantic tokens in `isn::api::respond`, shared by `isn json`, the workbench's editor and the language server: streams, anchors, value inputs, free names, block keys, `undefined` and shadowed natives told apart where they are used, which a TextMate grammar cannot do, and entries that never win dimmed. The core and LSP adapter implement this; workbench integration remains.
 - [ ] Hover and navigation in the same function: the reading at a coordinate, the line that won it, and go-to on the winning declaration. The core and LSP adapter implement these operations; workbench integration remains.
 - [ ] `isn lsp`: translates the Language Server Protocol to `api::respond`, so VS Code, Neovim, Zed and Helix show what `isn check` prints. The adapter exists and has protocol tests; integration across these editors remains to be verified.
-- [ ] Extension: highlighting, Unicode display of ASCII source with source offsets kept, and diagnostics and quick fixes through `isn lsp`
+- [ ] Extension: [highlighting and a language-server client](https://github.com/umayl/vscode-isn) are implemented and tested, including diagnostics, hover, navigation and semantic tokens where the server supports them. Quick fixes require server support. Unicode display of ASCII source with source offsets kept remains unresolved; the extension does not simulate it with decorations.
 - [ ] GitHub highlighting through Linguist, once `.isn` files meet its usage threshold: about 2,000 files indexed in the past year, spread across many repositories, not counting the author's own
 
 ## VI. Proofs
