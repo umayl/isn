@@ -200,13 +200,13 @@ In `umayl/visn`. The tests named below are in its `tests/visn.rs` and `tests/sce
 
 ## V. Editor support
 
-In `umayl/vscode-isn`. The grammar came first. Semantic tokens and hovers come next, in the core's JSON boundary, because the workbench's editor needs exactly them; the language server is a thin layer over the same function. Every squiggle and hover comes from the Rust core, so an editor shows exactly what the workbench shows and never runs a second idea of the language.
+In `umayl/vscode-isn`. The grammar came first. The core's JSON boundary now provides semantic tokens, hover and definition, and `isn lsp` adapts them for editors. The workbench still needs to consume the shared operations. The goal is for every squiggle and hover to come from the Rust core, so an editor shows exactly what the workbench shows and never runs a second idea of the language.
 
 - [x] `isn.tmLanguage.json`: a TextMate grammar for `.isn` (scopes, the arrow, tags, numbers, keywords, comments, both spellings), shared by the extension, the highlighter on `isn-lang.org` and, later, GitHub. Tested by 177 scope assertions and by highlighting every program in the README
 - [x] README code fences marked `isn` instead of `text`, so they highlight as soon as a highlighter knows the language
-- [ ] Semantic tokens in `isn::api::respond`, shared by `isn json`, the workbench's editor and the language server: streams, anchors, value inputs, free names, block keys, `undefined` and shadowed natives told apart where they are used, which a TextMate grammar cannot do, and entries that never win dimmed
-- [ ] Hover and navigation in the same function: the reading at a coordinate, the line that won it, and go-to on the winning declaration
-- [ ] `isn lsp`: translates the Language Server Protocol to `api::respond` and adds nothing of its own, so VS Code, Neovim, Zed and Helix show what `isn check` prints
+- [ ] Semantic tokens in `isn::api::respond`, shared by `isn json`, the workbench's editor and the language server: streams, anchors, value inputs, free names, block keys, `undefined` and shadowed natives told apart where they are used, which a TextMate grammar cannot do, and entries that never win dimmed. The core and LSP adapter implement this; workbench integration remains.
+- [ ] Hover and navigation in the same function: the reading at a coordinate, the line that won it, and go-to on the winning declaration. The core and LSP adapter implement these operations; workbench integration remains.
+- [ ] `isn lsp`: translates the Language Server Protocol to `api::respond`, so VS Code, Neovim, Zed and Helix show what `isn check` prints. The adapter exists and has protocol tests; integration across these editors remains to be verified.
 - [ ] Extension: highlighting, Unicode display of ASCII source with source offsets kept, and diagnostics and quick fixes through `isn lsp`
 - [ ] GitHub highlighting through Linguist, once `.isn` files meet its usage threshold: about 2,000 files indexed in the past year, spread across many repositories, not counting the author's own
 
