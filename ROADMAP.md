@@ -32,7 +32,7 @@ Bare `t` no longer means the reading coordinate. Examples, demonstrations and so
 
 - [x] Grammar in W3C EBNF: [isn.ebnf](isn.ebnf)
 - [x] A test that README section VII.B shows exactly the text of `isn.ebnf`
-- [ ] `isn.ebnf` agrees with the lexer and the parser, with a test per case. It states the layout rule instead of "whitespace between any two tokens"; it makes a bare `_t` and every `ₜ` a tag, while `_t` inside a name is part of it (`max_temp`), so `aₜb` is an error; it covers superscript powers (`3²`); and a space before a tag is allowed everywhere, as whitespace is free (today `y: x _t` parses but `s(x _t)` is a syntax error)
+- [ ] `isn.ebnf` agrees with the lexer and the parser, with a test per case. It states the layout rule instead of "whitespace between any two tokens"; it makes a bare `_t` and every `ₜ` a tag, while `_t` inside a name is part of it (`max_temp`), so `aₜb` is an error; it covers superscript powers (`3²`); and a space before a tag is allowed everywhere, as whitespace is free. These cases are covered in `tests/grammar.rs`; full grammar parity remains to be established.
 - [ ] Lexer for ASCII and Unicode spellings (`=>`/`⇒`, `_t`/`ₜ`, `inf`/`∞`, `*`/`·`, `-`/`−`, `^2`/`²`), with source offsets for every token
 - [ ] Repeated `_t` split off as tags; no name ending in `_t`
 - [ ] Layout rules: a line break ends a top-level binding outside brackets; `(` at the start of a line never begins a call
@@ -44,7 +44,7 @@ Bare `t` no longer means the reading coordinate. Examples, demonstrations and so
 
 ### I.B. Read
 
-- [ ] Exact rational numbers and ±∞; meaningless results (`-inf + inf`, `1/0`, provisionally `0*inf`) as errors; approximate natives (`exp`, `sin`, `cos`, `sqrt`) labelled as approximate. Started in [src/num.rs](src/num.rs), untested
+- [ ] Exact rational numbers and ±∞; meaningless results (`-inf + inf`, `1/0`, provisionally `0*inf`) as errors; approximate natives (`exp`, `sin`, `cos`, `sqrt`) labelled as approximate. [src/num.rs](src/num.rs) has focused tests; comprehensive coverage remains.
 - [x] Every finite exact value converts directly to its nearest IEEE-754 binary64 value with a single rounding, including subnormals.
 - [ ] The same approximate readings on every platform. `exp`, `sin`, `cos` and `^` on approximate values should come from one correctly rounded library compiled into the core, not from the platform's, whose precision Rust leaves unspecified
 - [x] Scopes, omitted ends and clipping by the parent
@@ -54,7 +54,7 @@ Bare `t` no longer means the reading coordinate. Examples, demonstrations and so
 - [x] Nesting: children read at the parent's coordinate and clipped by its scope
 - [x] Calls, anchors, shifted self-calls and streams passed by name
 - [x] Free names kept as symbols; partial binding
-- [x] A free name passed to an input that the stream calls stays a symbolic call, as it does when called directly; a known number such as `xs(t)` in README VII.G remains an error. Tested by `roadmap_free_method_matches_direct_call`, `free_callable_survives_nested_inputs_and_keeps_its_name` and `known_numbers_still_cannot_be_called`
+- [x] A free name passed to an input that the stream calls stays a symbolic call, as it does when called directly; calling a known number, such as a numeric reading of `xs(0ₜ)`, remains an error. Tested by `roadmap_free_method_matches_direct_call`, `free_callable_survives_nested_inputs_and_keeps_its_name` and `known_numbers_still_cannot_be_called`
 - [x] Units as free names: products cancel, bindings convert, unlike sums stay symbolic
 - [x] `undefined` as a declaration that claims its scope by order
 - [x] `[undefinedₜ]` catches a coordinate with no value; `[⇒]` never does
@@ -63,7 +63,7 @@ Bare `t` no longer means the reading coordinate. Examples, demonstrations and so
 - [x] Reject `⇒` inside values; `progress` is an ordinary name
 - [ ] Memoized reads, loop detection at one coordinate, and a host-supplied step budget that reports *unfinished*
 - [ ] The budget counts the work of exact arithmetic as well as steps, so that it bounds time. Each step of exact Newton for √2 doubles the digits. With a budget of 45 steps the read reports *unfinished* in 0.2 s; with 54 it takes 12.7 s; with 60 it has not finished after 90 s
-- [ ] A step defined in README VII.D that does not depend on how the memo is keyed or shared. Then sharing the memo across the cases of a split, across coordinates or across edits changes no budgeted outcome. Today `s` with `[⇒ kₜ] : count(t), [kₜ ⇒] : count(t) + 1` needs a budget of 1,510 at 500, three times the 503 reads its cases have in common
+- [ ] A step defined in README VII.D that does not depend on how the memo is keyed or shared. Then sharing the memo across the cases of a split, across coordinates or across edits changes no budgeted outcome. The former implicit-`t` benchmark needs an explicit-coordinate replacement; no current measurement is established.
 - [ ] The winner among entries with literal endpoints found by binary search over sorted boundaries and the highest set bit of a membership mask. The scan stays for endpoints that read, are approximate or hold free names. This uses the same boundary table as the line sweep in [I.C](#ic-check)
 - [ ] Anchor recursion whose value is only a call (`euler`, `bounce`) read from a work list instead of the call stack. Each level keeps its memo entry, step and provenance. Depth is then bounded by memory on every target, including WebAssembly, and the hand-picked stack sizes go
 - [ ] Long arithmetic chains stored flat and folded left to right, without changing the order of operations, readings, spans or read steps. Guard true expression nesting in native builds and drop expressions iteratively. On the web, handle nested expressions with an explicit work list; the anchor-call work list alone does not cover expression nesting. No depth cap
