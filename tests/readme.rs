@@ -624,6 +624,15 @@ fn viii_f_self_reads_can_prevent_merging() {
 }
 
 #[test]
+fn viii_f_shifted_wrapper_changes_readings() {
+    let shifted = block("velocity(xₜ, v)", "late(");
+    let rewritten = shifted.replace("velocity(xₜ + 1ₜ, falling)", "velocity: falling");
+    assert_ne!(shifted, rewritten, "the documented wrapper call must be rewritten");
+    assert_eq!(reading(&shifted, "late(0ₜ)", "0.5").to_string(), "{}");
+    assert_eq!(reading(&rewritten, "late(0ₜ)", "0.5").to_string(), "{ velocity: falling }");
+}
+
+#[test]
 fn viii_i_the_two_counter_streams_are_the_ones_the_demos_run() {
     let streams = block("q() {", "gap_at_h");
     for example in ["two_counters_halts.isn", "two_counters_runs.isn"] {
