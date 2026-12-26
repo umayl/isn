@@ -61,9 +61,29 @@ impl CScope {
     }
 }
 
-pub const RESERVED: [&str; 2] = ["t", "progress"];
+pub const RESERVED: [&str; 0] = [];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NameResolution {
+    Reserved,
+    Input,
+    Stream(usize),
+    Free,
+}
 
 impl Program {
+    pub(crate) fn resolve_name(&self, name: &str, has_input: bool) -> NameResolution {
+        if RESERVED.contains(&name) {
+            NameResolution::Reserved
+        } else if has_input {
+            NameResolution::Input
+        } else if let Some(&index) = self.index.get(name) {
+            NameResolution::Stream(index)
+        } else {
+            NameResolution::Free
+        }
+    }
+
     pub fn stream(&self, name: &str) -> Option<&Stream> {
         self.index.get(name).map(|&i| &self.streams[i])
     }
@@ -119,7 +139,7 @@ fn check_definition_name(name: &Ident, diags: &mut Vec<Diagnostic>) {
     if RESERVED.contains(&name.name.as_str()) {
         diags.push(
             Diagnostic::error("reserved-name", format!("`{}` is reserved and cannot be bound", name.name))
-                .primary(name.span, if name.name == "t" { "the coordinate being read" } else { "the position within a scope" }),
+                .primary(name.span, "the position within a scope"),
         );
     }
 }
@@ -208,7 +228,7 @@ fn scoped_in_block(span: Span) -> Diagnostic {
         .help("write `name: value` or `name(inputs)`, or move the scope into the stream")
 }
 
-/// Rewrites value paths `a => b` to `a + (b - a)*progress`, and lowers nested blocks.
+/// Rejects `a => b` in a value, and lowers nested blocks.
 pub fn lower_value(e: &Expr, diags: &mut Vec<Diagnostic>) -> Expr {
     struct Lower<'d>(&'d mut Vec<Diagnostic>);
     impl Rebuild for Lower<'_> {
@@ -227,14 +247,15 @@ pub fn lower_value(e: &Expr, diags: &mut Vec<Diagnostic>) -> Expr {
         }
 
         fn node(&mut self, e: &Expr, kind: ExprKind) -> Expr {
-            let sp = e.span;
-            let ExprKind::Path(a, b) = kind else {
-                return Expr::new(kind, sp);
-            };
-            let bx = |k: ExprKind| Box::new(Expr::new(k, sp));
-            let diff = bx(ExprKind::Paren(bx(ExprKind::Bin(BinOp::Sub, b, Box::new((*a).clone())))));
-            let step = bx(ExprKind::Bin(BinOp::Mul, diff, bx(ExprKind::Name("progress".into()))));
-            Expr::new(ExprKind::Bin(BinOp::Add, a, step), sp)
+            if matches!(kind, ExprKind::Path(..)) {
+                self.0.push(
+                    Diagnostic::error("arrow-in-value", "`⇒` marks a scope and belongs inside brackets")
+                        .primary(e.span, "an arrow in a value")
+                        .help("to change smoothly, pass the position in as an input: `dot(x) { [0ₜ ⇒ 2ₜ] : 0.6 + 0.2·x }`"),
+                );
+                return Expr::new(ExprKind::Error, e.span);
+            }
+            Expr::new(kind, e.span)
         }
     }
     rebuild(e, &mut Lower(diags))
@@ -244,8 +265,13 @@ pub fn lower_value(e: &Expr, diags: &mut Vec<Diagnostic>) -> Expr {
 pub fn compile(src: &str) -> (Program, Vec<Diagnostic>) {
     let parsed = crate::parse::parse(src);
     let (prog, mut diags) = Program::lower(src, &parsed.file);
+    let parsed_clean = parsed.diags.is_empty();
+    let lowering_clean = diags.is_empty();
     let mut all = parsed.diags;
     all.append(&mut diags);
+    if parsed_clean && lowering_clean {
+        all.append(&mut crate::check::likely_typos(&prog));
+    }
     (prog, all)
 }
 
@@ -265,13 +291,80 @@ mod tests {
 
     #[test]
     fn reserved_names() {
-        assert_eq!(messages("t: 1\n"), ["`t` is reserved and cannot be bound"]);
-        assert_eq!(messages("f(progress) {\n    [=>] : 1,\n}\n"), ["`progress` is reserved and cannot be bound"]);
+        assert!(messages("t: 1\n").is_empty());
+        assert!(messages("f(t) {\n    [=>] : t,\n}\n").is_empty());
+        assert!(messages("f(progress) {\n    [=>] : progress,\n}\n").is_empty());
+    }
+
+    #[test]
+    fn an_arrow_in_a_value_is_an_error() {
+        assert_eq!(messages("f() {\n    [0_t => 2_t] : 1 => 2,\n}\n"), ["`⇒` marks a scope and belongs inside brackets"]);
+        assert!(messages("dot(x) {\n    [0_t => 2_t] : 0.6 + 0.2*x,\n}\n").is_empty());
     }
 
     #[test]
     fn a_block_holds_only_keyed_entries() {
         assert_eq!(messages("s() {\n    [=>] : { [0_t] : 1 },\n}\n"), ["a block value holds only keyed entries"]);
+    }
+
+    #[test]
+    fn likely_typos_warn_for_free_names_but_not_bound_names_natives_or_declarations() {
+        let (_, diags) = compile("falling: -9.8\ns() {\n [=>] : fallng,\n}\n");
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].code, "likely-typo");
+        assert_eq!(diags[0].severity, crate::diag::Severity::Warning);
+        assert!(diags[0].fixes.is_empty());
+
+        let (_, diags) = compile("falling: -9.8\ns(fallng) {\n [=>] : fallng,\n}\n");
+        assert!(diags.is_empty());
+
+        let (_, diags) = compile("falling: -9.8\ns() {\n [=>] : { fallng: 1 },\n}\n");
+        assert!(diags.is_empty());
+
+        let (_, diags) = compile("s() {\n [=>] : sqrt(2),\n}\n");
+        assert!(diags.is_empty());
+
+        let (_, diags) = compile("a: 1\nzzz() {\n [=>] : b,\n}\n");
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].code, "likely-typo");
+    }
+
+    #[test]
+    fn likely_typos_use_visible_names_and_do_not_report_ambiguity() {
+        let (_, diags) = compile("s() {\n [=>] : { ax: 1 },\n [=>] : ay,\n}\n");
+        assert!(diags.is_empty());
+
+        let (_, diags) = compile("cat: 1\nbat: 1\ns() {\n [=>] : hat,\n}\n");
+        assert!(diags.is_empty());
+
+        let (_, diags) = compile("s(falling) {\n [=>] : fallng,\n}\n");
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].code, "likely-typo");
+
+        let (_, diags) = compile("x: 1\ns() {\n [=>] : { sx: 1 },\n}\n");
+        assert!(diags.is_empty());
+
+        let (_, diags) = compile("x() {\n [=>] : 1,\n}\ns(x) {\n [=>] : xz,\n}\n");
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].code, "likely-typo");
+        assert!(diags[0].message.contains("`x`"));
+    }
+
+    #[test]
+    fn likely_typos_do_not_have_a_minimum_name_length() {
+        let (_, diags) = compile("bb: 1\nzz() {\n [=>] : b,\n}\n");
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].code, "likely-typo");
+    }
+
+    #[test]
+    fn likely_typos_are_suppressed_when_source_has_errors() {
+        let (_, diags) = compile("fallng: 1\nbad ?\n");
+        assert!(!diags.iter().any(|d| d.code == "likely-typo"));
+
+        let (_, diags) = compile("x() {\n [=>] : 2v,\n}\n");
+        assert!(diags.iter().any(|d| d.code == "juxtaposition"));
+        assert!(!diags.iter().any(|d| d.code == "likely-typo"));
     }
 
     #[test]
@@ -286,7 +379,10 @@ mod tests {
     #[test]
     fn body_shorthands_become_whole_axis_blocks() {
         let (p, d) = compile("b() {\n    mass: empty,\n    velocity(0_t, v),\n}\n");
-        assert!(d.is_empty());
+        assert!(d.iter().all(|diagnostic| {
+            diagnostic.severity == crate::diag::Severity::Warning
+                && diagnostic.code == "likely-typo"
+        }));
         assert!(p.stream("b").unwrap().entries.iter().all(|e| e.block().is_some()));
     }
 }

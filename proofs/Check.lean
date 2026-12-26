@@ -21,6 +21,7 @@ import IsnProofs
 #print axioms Isn.swap_read_symm
 #print axioms Isn.swap_reads_iff
 #print axioms Isn.perm_reads_iff
+#print axioms Isn.ParentCounterexample.parent_disjoint_not_sufficient
 #print axioms Isn.swap_blockRead
 
 -- VIII.D
@@ -59,6 +60,7 @@ import IsnProofs
 -- VIII.G
 #print axioms Isn.terminates
 #print axioms Isn.chain_bound
+#print axioms Isn.MemoCounterexample.distinct_query_counterexample
 #print axioms Isn.m_never
 #print axioms Isn.x_never
 

@@ -2,7 +2,7 @@
 //! Everything here is owned and serializable, in the shape documented in `docs/json.md`. Hosts
 //! use only this module, so the reader underneath can change without breaking them.
 
-use crate::ast::{Expr, Span as RawSpan};
+use crate::ast::{Entry as RawEntry, Expr, ExprKind, Span as RawSpan};
 use crate::desugar::{CScope, Program, compile, lower_value};
 use crate::diag::Diagnostic as Core;
 pub use crate::diag::Severity;
@@ -10,7 +10,10 @@ use crate::num::Num;
 use crate::parse::parse_value;
 use crate::read::{self, Reading as RawReading, Value as RawValue};
 use crate::sym::Poly;
+pub use crate::semantic::{Position as SemanticPosition, Range as SemanticRange, SemanticToken};
 use serde::{Deserialize, Serialize};
+
+pub use crate::editor::{Hover, HoverRequest, Position};
 
 /// The version of the JSON shape. It changes when a field is renamed or removed, or changes meaning.
 pub const JSON_VERSION: u32 = 0;
@@ -47,6 +50,15 @@ pub struct Diagnostic {
     pub labels: Vec<Label>,
     /// `note: …` and `help: …` lines, in order.
     pub notes: Vec<String>,
+    /// Unambiguous edits to the source; omitted when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<Fix>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Fix {
+    pub span: Span,
+    pub replacement: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -135,6 +147,140 @@ pub struct Bound {
     pub closed: bool,
 }
 
+/// An unconditional execution's stream reads, or why one execution could not be recorded.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Execution {
+    Complete { calls: Vec<ExecutionCall> },
+    Conditional,
+    Depends { names: Vec<String> },
+    Unfinished { steps: u64 },
+}
+
+/// One actual stream read. Calls in scope checks are marked `coverage`; cached calls have no
+/// newly executed children. This records execution, not proven dependencies of the final value.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ExecutionCall {
+    pub parent: Option<usize>,
+    pub span: Span,
+    pub stream: String,
+    pub arguments: Vec<ExecutionArgument>,
+    pub coordinate: ExecutionCoordinate,
+    pub coverage: bool,
+    pub cached: bool,
+    pub scope: Option<ExecutionScope>,
+    /// The child call whose result the winning entry returned directly, if established.
+    pub direct_result: Option<usize>,
+    pub reading: Reading,
+}
+
+/// The evaluated bounds of a single winning plain entry, before intersection with parent scopes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ExecutionScope {
+    pub span: Span,
+    pub lo: Value,
+    pub hi: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ExecutionArgument {
+    pub parameter: String,
+    pub parameter_span: Span,
+    pub anchor: bool,
+    pub span: Span,
+    #[serde(flatten)]
+    pub value: ExecutionArgumentValue,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ExecutionArgumentValue {
+    Value { reading: Reading },
+    Stream { name: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ExecutionCoordinate {
+    Value { value: Value },
+    NoValue { reading: Reading },
+}
+
+/// The dependency reads for an unconditional query execution.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Upflow {
+    Complete {
+        reading: Reading,
+        /// Root node indices for this reading.
+        roots: Vec<usize>,
+        /// A shared node table; cached reads refer to earlier nodes instead of copying subtrees.
+        nodes: Vec<DependencyNode>,
+    },
+    Conditional,
+    Depends { names: Vec<String> },
+    Unfinished { steps: u64 },
+}
+
+/// One stream read and the reads performed while computing its result.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DependencyNode {
+    pub stream: String,
+    pub span: Span,
+    pub at: ExecutionCoordinate,
+    /// How this read contributes to its parent's result.
+    pub kind: DependencyKind,
+    /// The scope check that caused this read, when `kind` is `coverage`. Its outcome is only
+    /// whether that entry's scope covers the coordinate, not whether it wins per key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<CoverageCheck>,
+    /// A later keyed child returned its own gap, so this key fell through to an earlier layer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<FallbackCheck>,
+    /// The node whose memoized result this call reused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_from: Option<usize>,
+    /// The winning declaration, when the outcome has one.
+    pub from: Option<Span>,
+    pub reading: Reading,
+    /// Indices into the `nodes` table of this upflow result.
+    pub dependencies: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DependencyKind {
+    /// A stream read used to compute the selected value.
+    Value,
+    /// A stream read used to evaluate another call's argument.
+    Argument,
+    /// A stream read used to test an entry's scope.
+    Coverage,
+    /// A no-value unkeyed child that let an earlier block layer supply the key.
+    Fallback,
+}
+
+/// The result of checking one entry's scope, independent of later precedence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoverageOutcome {
+    Covers,
+    DoesNotCover,
+    Indeterminate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct CoverageCheck {
+    pub entry: Span,
+    pub outcome: CoverageOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FallbackCheck {
+    pub entry: Span,
+    pub key: String,
+}
+
 /// The streams of a program, after shorthands are rewritten.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Outline {
@@ -148,6 +294,7 @@ pub struct StreamOutline {
     pub name_span: Span,
     pub params: Vec<ParamOutline>,
     pub entries: Vec<EntryOutline>,
+    pub block_keys: Vec<BlockKeyOutline>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -162,6 +309,13 @@ pub struct ParamOutline {
 pub struct EntryOutline {
     pub span: Span,
     pub scope: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BlockKeyOutline {
+    pub key: String,
+    pub span: Span,
+    pub entry_span: Span,
 }
 
 /// A coordinate on the axis.
@@ -210,6 +364,18 @@ impl Model {
         &self.prog.src
     }
 
+    pub(crate) fn source_span(&self, span: RawSpan) -> Span {
+        self.texts().span(span)
+    }
+
+    pub(crate) fn source_offset(&self, line: usize, character: usize) -> Option<usize> {
+        self.lines.offset(self.source(), line, character)
+    }
+
+    pub(crate) fn program(&self) -> &Program {
+        &self.prog
+    }
+
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
     }
@@ -239,6 +405,30 @@ impl Model {
                         }),
                     })
                     .collect(),
+                block_keys: {
+                    let mut block_keys = Vec::new();
+                    for entry in &s.entries {
+                        entry.value.walk(&mut |expr| {
+                            if let ExprKind::Block(body) = &expr.kind {
+                                for child in &body.entries {
+                                    match child {
+                                        RawEntry::Keyed { name, span, .. }
+                                        | RawEntry::Call { name, span, .. } => {
+                                            block_keys.push(BlockKeyOutline {
+                                                key: name.name.clone(),
+                                                span: texts.span(name.span),
+                                                entry_span: texts.span(*span),
+                                            });
+                                        }
+                                        RawEntry::Scoped { .. } => {}
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    block_keys.sort_by_key(|key| key.span.start);
+                    block_keys
+                },
             })
             .collect();
         Outline { streams }
@@ -307,6 +497,71 @@ impl Query {
         self.texts().reading(&self.read_raw(&at.0, budget))
     }
 
+    /// Records the actual stream calls of one unconditional read, including scope checks.
+    pub fn execution(&self, at: &Coordinate, budget: Option<u64>) -> Execution {
+        let texts = self.texts();
+        match read::execution(&self.prog, &self.expr, &at.0, budget) {
+            read::Execution::Complete(calls) => Execution::Complete {
+                calls: calls.into_iter().map(|call| ExecutionCall {
+                    parent: call.parent,
+                    span: texts.span(call.span),
+                    stream: call.stream,
+                    arguments: call.arguments.into_iter().map(|argument| ExecutionArgument {
+                        parameter: argument.parameter,
+                        parameter_span: texts.span(argument.parameter_span),
+                        anchor: argument.anchor,
+                        span: texts.span(argument.span),
+                        value: match argument.value {
+                            read::ExecutionArgumentValue::Value(reading) =>
+                                ExecutionArgumentValue::Value { reading: texts.reading(&reading) },
+                            read::ExecutionArgumentValue::Stream(name) => ExecutionArgumentValue::Stream { name },
+                        },
+                    }).collect(),
+                    coordinate: match call.coordinate {
+                        Ok(p) => ExecutionCoordinate::Value { value: value(&p) },
+                        Err(reading) => ExecutionCoordinate::NoValue { reading: texts.reading(&reading) },
+                    },
+                    coverage: call.coverage,
+                    cached: call.cached,
+                    scope: call.scope.map(|scope| ExecutionScope {
+                        span: texts.span(scope.span),
+                        lo: value(&scope.lo),
+                        hi: value(&scope.hi),
+                    }),
+                    direct_result: call.direct_result,
+                    reading: texts.reading(&call.reading.expect("completed call has a reading")),
+                }).collect(),
+            },
+            read::Execution::Conditional => Execution::Conditional,
+            read::Execution::Depends(names) => Execution::Depends { names },
+            read::Execution::Unfinished(steps) => Execution::Unfinished { steps },
+        }
+    }
+
+    /// Reads the query and returns its nested stream dependencies.
+    pub fn upflow(&self, at: &Coordinate, budget: Option<u64>) -> Upflow {
+        let texts = self.texts();
+        match read::upflow(&self.prog, &self.expr, &at.0, budget) {
+            read::Upflow::Complete { reading, roots, nodes } => Upflow::Complete {
+                reading: upflow_reading(&texts, &reading),
+                roots,
+                nodes: nodes.iter().map(|node| dependency_node(&texts, node)).collect(),
+            },
+            read::Upflow::Conditional => Upflow::Conditional,
+            read::Upflow::Depends(names) => Upflow::Depends { names },
+            read::Upflow::Unfinished(steps) => Upflow::Unfinished { steps },
+        }
+    }
+
+    pub(crate) fn read_with_display(&self, at: &Coordinate, budget: Option<u64>) -> (Reading, String) {
+        let raw = read::read_for_editor(&self.prog, &self.expr, &at.0, budget);
+        (self.texts().reading(&raw), raw.to_string())
+    }
+
+    pub(crate) fn observe(&self, at: &Coordinate, budget: Option<u64>, target: read::Observe) -> Option<(Reading, String)> {
+        let raw = read::read_observed(&self.prog, &self.expr, &at.0, budget, target)?;
+        Some((self.texts().reading(&raw), raw.to_string()))
+    }
     /// Reads at many coordinates, in order. Each read is independent, so they run in parallel.
     pub fn read_many(&self, at: &[Coordinate], budget: Option<u64>) -> Vec<Reading> {
         let texts = self.texts();
@@ -352,6 +607,21 @@ pub struct Request {
     pub budget: Option<u64>,
     #[serde(default)]
     pub outline: bool,
+    /// Return semantic tokens for the source.
+    #[serde(default)]
+    pub semantic_tokens: bool,
+    /// Opt in to a coordinate-dependent hover and winning declaration.
+    #[serde(default)]
+    pub hover: Option<HoverRequest>,
+    /// Opt in to lexical name-definition navigation.
+    #[serde(default)]
+    pub definition: Option<Position>,
+    /// Opt in to recording an unconditional execution's actual stream calls.
+    #[serde(default)]
+    pub execution: bool,
+    /// Opt in to returning the nested dependencies of the reading.
+    #[serde(default)]
+    pub upflow: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -361,16 +631,33 @@ pub struct Response {
     pub diagnostics: Vec<Diagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outline: Option<Outline>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub semantic_tokens: Option<Vec<SemanticToken>>,
     pub reading: Option<Reading>,
     /// The reading as text, as the README writes readings.
     pub display: Option<String>,
+    /// Omitted unless requested; null when the position or reading is unavailable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hover: Option<Option<Hover>>,
+    /// Omitted unless requested; null when no lexical definition exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub definition: Option<Option<Span>>,
+    /// Omitted unless requested; null when the query or coordinate is unavailable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution: Option<Option<Execution>>,
+    /// Omitted unless requested; null when the query or coordinate is unavailable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upflow: Option<Option<Upflow>>,
 }
 
 pub fn respond(req: &Request) -> Response {
     let model = Model::compile(&req.source);
     let mut diagnostics = model.diagnostics.clone();
     let outline = req.outline.then(|| model.outline());
+    let semantic_tokens = req.semantic_tokens.then(|| crate::semantic::tokens(&model.prog));
     let (mut reading, mut display) = (None, None);
+    let mut execution = req.execution.then_some(None);
+    let mut upflow = req.upflow.then_some(None);
     match (&req.query, &req.at) {
         (Some(query), Some(at)) => {
             let q = model.query(query);
@@ -380,6 +667,12 @@ pub fn respond(req: &Request) -> Response {
                     let raw = q.read_raw(&c.0, req.budget);
                     reading = Some(q.texts().reading(&raw));
                     display = Some(raw.to_string());
+                    if req.execution {
+                        execution = Some(Some(q.execution(&c, req.budget)));
+                    }
+                    if req.upflow {
+                        upflow = Some(Some(q.upflow(&c, req.budget)));
+                    }
                 }
                 (q, c) => {
                     diagnostics.extend(q.err().into_iter().flatten());
@@ -391,11 +684,70 @@ pub fn respond(req: &Request) -> Response {
         (Some(_), None) => diagnostics.push(unpaired("a query needs a coordinate: add `at`")),
         (None, Some(_)) => diagnostics.push(unpaired("a coordinate needs a query: add `query`")),
     }
-    Response { isn_json: JSON_VERSION, diagnostics, outline, reading, display }
+    let hover = req.hover.as_ref().map(|request| crate::editor::hover(&model, request, req.budget, &mut diagnostics));
+    let definition = req.definition.as_ref().map(|position| crate::editor::definition(&model, position));
+    Response { isn_json: JSON_VERSION, diagnostics, outline, semantic_tokens, reading, display, hover, definition, execution, upflow }
+}
+
+fn dependency_node(texts: &Texts<'_>, node: &read::UpflowNode) -> DependencyNode {
+    DependencyNode {
+        stream: node.stream.clone(),
+        span: texts.span(node.span),
+        at: match &node.at {
+            Ok(p) => ExecutionCoordinate::Value { value: value(p) },
+            Err(reading) => ExecutionCoordinate::NoValue { reading: texts.reading(reading) },
+        },
+        from: node.from.map(|span| texts.span(span)),
+        kind: match node.kind {
+            read::DependencyKind::Value => DependencyKind::Value,
+            read::DependencyKind::Argument => DependencyKind::Argument,
+            read::DependencyKind::Coverage => DependencyKind::Coverage,
+            read::DependencyKind::Fallback => DependencyKind::Fallback,
+        },
+        coverage: node.coverage.map(|coverage| CoverageCheck {
+            entry: texts.span(coverage.entry),
+            outcome: match coverage.outcome {
+                read::CoverageOutcome::Covers => CoverageOutcome::Covers,
+                read::CoverageOutcome::DoesNotCover => CoverageOutcome::DoesNotCover,
+                read::CoverageOutcome::Indeterminate => CoverageOutcome::Indeterminate,
+            },
+        }),
+        fallback: node.fallback.as_ref().map(|fallback| FallbackCheck {
+            entry: texts.span(fallback.entry),
+            key: fallback.key.clone(),
+        }),
+        cached_from: node.cached_from,
+        reading: upflow_reading(texts, &node.reading),
+        dependencies: node.dependencies.clone(),
+    }
+}
+
+fn upflow_reading(texts: &Texts<'_>, reading: &RawReading) -> Reading {
+    let mut reading = texts.reading(reading);
+    clear_block_winner_spans(&mut reading);
+    reading
+}
+
+fn clear_block_winner_spans(reading: &mut Reading) {
+    match reading {
+        Reading::Value { value: Value::Block { entries }, from } => {
+            // A merged block's children have separate winners; there is no single winning span.
+            *from = None;
+            for entry in entries {
+                clear_block_winner_spans(&mut entry.reading);
+            }
+        }
+        Reading::Cases { cases } => {
+            for case in cases {
+                clear_block_winner_spans(&mut case.reading);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn unpaired(message: &str) -> Diagnostic {
-    Diagnostic { severity: Severity::Error, code: "request".into(), message: message.into(), labels: Vec::new(), notes: Vec::new() }
+    Diagnostic { severity: Severity::Error, code: "request".into(), message: message.into(), labels: Vec::new(), notes: Vec::new(), fixes: Vec::new() }
 }
 
 fn number(n: &Num) -> Number {
@@ -415,7 +767,24 @@ struct Lines(Vec<usize>);
 
 impl Lines {
     fn new(text: &str) -> Lines {
-        Lines(std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect())
+        Lines(crate::diag::line_starts(text))
+    }
+
+    fn offset(&self, text: &str, line: usize, character: usize) -> Option<usize> {
+        let start = *self.0.get(line)?;
+        let end = self.0.get(line + 1).copied().unwrap_or(text.len());
+        let text = text[start..end].trim_end_matches(['\r', '\n']);
+        let mut units = 0;
+        for (byte, ch) in text.char_indices() {
+            if units == character {
+                return Some(start + byte);
+            }
+            units += ch.len_utf16();
+            if units > character {
+                return None;
+            }
+        }
+        (units == character).then_some(start + text.len())
     }
 
     /// The 1-based line and UTF-16 column of a byte offset into `text`.
@@ -461,6 +830,10 @@ impl Texts<'_> {
                 .map(|l| Label { span: self.span(l.span), text: l.text.clone(), primary: l.primary })
                 .collect(),
             notes: d.notes.clone(),
+            fixes: d.fixes.iter().filter_map(|fix| {
+                let span = self.span(fix.span);
+                (span.origin == Origin::Source).then(|| Fix { span, replacement: fix.replacement.clone() })
+            }).collect(),
         }
     }
 

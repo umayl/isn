@@ -2,12 +2,15 @@
 
 pub mod api;
 pub mod ast;
+pub mod check;
 pub mod desugar;
 pub mod diag;
+mod editor;
 pub mod lex;
 pub mod num;
 pub mod parse;
 pub mod read;
+mod semantic;
 pub mod sym;
 
 /// Runs `f` with room to recurse. Values are read from work lists; what still recurses (blocks

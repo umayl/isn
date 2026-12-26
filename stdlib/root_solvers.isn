@@ -1,0 +1,97 @@
+// Ordinary root-finding streams; include this file in the program.
+// newton(f, derivative, initial, steps) takes a residual stream, its derivative
+// stream, an initial estimate and a nonnegative integer step count. The caller
+// supplies the derivative; a zero derivative produces an arithmetic error.
+// bisect(f, lo, hi, steps) takes a continuous residual stream and an ordered
+// bracket whose endpoint values have opposite signs or include zero. It
+// returns the midpoint after the requested number of halvings, including the
+// initial midpoint at zero steps. An exact midpoint root selects the left
+// half; there is no early stop. Reversed or same-sign brackets are undefined;
+// continuity is the caller's responsibility.
+// Read at a finite coordinate. Invalid step counts do not yield a solution.
+// Arithmetic on exact rational inputs remains exact, with no rounding grid.
+// Residuals and derivatives that depend on the estimate accept a tagged
+// anchor input and use its bare name as the estimate.
+
+newton(f, derivative, initial, steps) {
+    [⇒] : root_newton_steps(f, derivative, initial, stepsₜ),
+}
+
+// These guards open the whole finite axis only for the indicated step count.
+root_steps_zero_bound() {
+    [⇒] : inf,
+    [0ₜ] : -inf,
+}
+
+root_steps_next_bound() {
+    [⇒] : inf,
+    [1ₜ ⇒] : -inf,
+}
+
+root_newton_steps(f, derivative, x, stepsₜ) {
+    [⇒] : undefined,
+    [root_steps_zero_bound(stepsₜ)ₜ ⇒] : x,
+    [root_steps_next_bound(stepsₜ)ₜ ⇒] : root_newton_steps(
+        f, derivative, x - f(xₜ)/derivative(xₜ), (steps - 1)ₜ
+    ),
+}
+
+root_bisect_nonpositive() {
+    [⇒] : 0,
+    [⇒ 0ₜ] : 1,
+}
+
+root_bisect_nonnegative() {
+    [⇒] : 0,
+    [0ₜ ⇒] : 1,
+}
+
+// Choose the left half unless both residuals are strictly the same sign.
+root_bisect_keep_left(x, y) {
+    [⇒] : 1
+        - (1 - root_bisect_nonpositive(xₜ))*(1 - root_bisect_nonpositive(yₜ))
+        - (1 - root_bisect_nonnegative(xₜ))*(1 - root_bisect_nonnegative(yₜ)),
+}
+
+// A valid guard opens the whole finite axis; an invalid guard opens only +inf.
+// The guarded streams' earlier entries explicitly declare invalid cases undefined.
+root_bisect_order_bound() {
+    [⇒] : inf,
+    [⇒ 0ₜ] : -inf,
+}
+
+root_bisect_sign_bound() {
+    [⇒] : inf,
+    [1ₜ ⇒] : -inf,
+}
+
+bisect(f, lo, hi, steps) {
+    [⇒] : root_bisect_ordered(f, lo, hi, steps, root_bisect_order_bound((lo - hi)ₜ)ₜ),
+}
+
+root_bisect_ordered(f, lo, hi, steps, boundₜ) {
+    [⇒] : undefined,
+    [boundₜ ⇒] : root_bisect_bracketed(
+        f, lo, hi, steps,
+        root_bisect_sign_bound((
+            root_bisect_nonpositive(f(loₜ)ₜ)*root_bisect_nonnegative(f(hiₜ)ₜ)
+            + root_bisect_nonnegative(f(loₜ)ₜ)*root_bisect_nonpositive(f(hiₜ)ₜ)
+        )ₜ)ₜ
+    ),
+}
+
+root_bisect_bracketed(f, lo, hi, steps, boundₜ) {
+    [⇒] : undefined,
+    [boundₜ ⇒] : root_bisect_steps(f, lo, hi, stepsₜ),
+}
+
+root_bisect_steps(f, lo, hi, stepsₜ) {
+    [⇒] : undefined,
+    [root_steps_zero_bound(stepsₜ)ₜ ⇒] : (lo + hi)/2,
+    [root_steps_next_bound(stepsₜ)ₜ ⇒] : root_bisect_steps(
+        f,
+        lo + (1 - root_bisect_keep_left(f(loₜ), f((lo + hi)/2ₜ)))*(hi - lo)/2,
+        hi - root_bisect_keep_left(f(loₜ), f((lo + hi)/2ₜ))*(hi - lo)/2,
+        (steps - 1)ₜ
+    ),
+}

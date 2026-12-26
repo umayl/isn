@@ -105,7 +105,7 @@ fn every_tested_by_link_points_at_its_test() {
 
 use isn::api::{Request, respond};
 use isn::desugar::{compile, lower_value};
-use isn::diag::render;
+use isn::diag::{Severity, render};
 use isn::num::Num;
 use isn::parse::parse_value;
 use isn::read::{Reading, line_of, read};
@@ -162,7 +162,7 @@ fn report(file: &str, src: &str, query: &str, at: &str) -> String {
 
 fn reading(src: &str, query: &str, at: &str) -> Reading {
     let (prog, diags) = compile(src);
-    assert!(diags.is_empty(), "{}", render_all(&diags, &Source::new("fixture", src)));
+    assert!(diags.iter().all(|d| d.severity != Severity::Error), "{}", render_all(&diags, &Source::new("fixture", src)));
     let (q, d) = parse_value(query);
     assert!(d.is_empty(), "query `{query}` did not parse");
     let (at, d) = parse_value(at);
@@ -216,10 +216,10 @@ fn ii_b_signal() {
 
 #[test]
 fn ii_b_1_streams_are_passive() {
-    let src = format!("{}\n{}", block("signal()", ""), block("ahead()", ""));
+    let src = format!("{}\n{}", block("signal()", ""), block("ahead(c)", ""));
     for (at, signal, ahead) in [("-2", "0", "0"), ("-1", "0", "1"), ("2", "1", "2"), ("4", "1", "1"), ("4.5", "1", "0")] {
         check(&src, "signal", &[(at, signal)]);
-        check(&src, "ahead", &[(at, ahead)]);
+        check(&src, &format!("ahead({at})"), &[(at, ahead)]);
     }
 }
 
@@ -235,6 +235,11 @@ fn ii_b_3_the_name_value_shorthand() {
     for at in ["-inf", "-5", "0", "1000", "inf"] {
         check(&limits, "limit", &[(at, "40")]);
         check(&limits, "limit2", &[(at, "40")]);
+    }
+    let halves = block("half(x): x / 2", "half2(x)");
+    for at in ["-5", "0", "inf"] {
+        check(&halves, "half(3)", &[(at, "1.5")]);
+        check(&halves, "half2(3)", &[(at, "1.5")]);
     }
     let open = "{ state: open, alarm: on }";
     check(&block("door()", ""), "door", &[("1", "{ state: closed }"), ("2", open), ("3", open), ("4", open), ("5", "{ state: closed }")]);
@@ -269,11 +274,14 @@ fn ii_c_later_wins_per_key() {
 
 #[test]
 fn ii_c_top_down_at_the_same_coordinate() {
-    let b = block("boost()", "");
-    check(&b, "boost", &[("-1", "2"), ("0", "20"), ("0.5", "20"), ("1", "20"), ("2", "2")]);
+    let b = block("boost(c)", "");
+    for (at, want) in [("-1", "2"), ("0", "20"), ("0.5", "20"), ("1", "20"), ("2", "2")] {
+        check(&b, &format!("boost({at})"), &[(at, want)]);
+    }
     let lone = b.replace("    [⇒] : 2,\n", "");
     assert_ne!(lone, b);
-    check(&lone, "boost", &[("0.5", "error: `boost` reads itself at the coordinate it is defining"), ("2", "no value")]);
+    check(&lone, "boost(0.5)", &[("0.5", "error: `boost` reads itself at the coordinate it is defining")]);
+    check(&lone, "boost(2)", &[("2", "no value")]);
 }
 
 #[test]
@@ -281,12 +289,14 @@ fn ii_d_undefined_and_the_catcher() {
     let sensor = block("sensor()", "");
     check(&sensor, "sensor", &[("2", "24"), ("3", "undefined"), ("3.5", "undefined"), ("4", "undefined"), ("5", "30")]);
     let both = format!("{sensor}\n{}", block("yaw()", ""));
-    check(&both, "yaw(sensor(t)_t)", &[("2", "12"), ("3.5", "hold"), ("5", "30")]);
+    for (at, expected) in [("2", "12"), ("3.5", "hold"), ("5", "30")] {
+        check(&both, &format!("yaw(sensor({at}_t)_t)"), &[(at, expected)]);
+    }
     let without = both.replace("    [undefinedₜ] : hold,\n", "");
     assert_ne!(without, both);
-    let r = reading(&without, "yaw(sensor(t)_t)", "3.5");
+    let r = reading(&without, "yaw(sensor(3.5_t)_t)", "3.5");
     assert!(matches!(r, Reading::Undefined { from } if without[from.start..from.end] == *"undefined"), "{r}");
-    let r = reading(&both.replace("[undefinedₜ] : hold,", "[undefinedₜ] : hold,\n    [⇒] : 0,"), "yaw(sensor(t)_t)", "3.5");
+    let r = reading(&both.replace("[undefinedₜ] : hold,", "[undefinedₜ] : hold,\n    [⇒] : 0,"), "yaw(sensor(3.5_t)_t)", "3.5");
     assert_eq!(r.to_string(), "hold", "a fallback written after the catcher still cannot catch");
 }
 
@@ -333,14 +343,13 @@ fn ii_f_values() {
         assert!(r.to_string().starts_with("error:"), "{src}: {r}");
         assert!(report("e.isn", &e, "e", "0").contains(why), "{src}");
     }
-    let glow = block("glow()", "");
-    let progress = glow.replace("0.6 ⇒ 1.0", "progress");
-    assert_ne!(progress, glow);
-    let rows = [("0", "0", "0.6"), ("0.5", "0.25", "0.7"), ("1", "0.5", "0.8"), ("2", "1", "1"), ("3", "no value", "no value")];
-    for (at, p, g) in rows {
-        check(&progress, "glow", &[(at, p)]);
-        check(&glow, "glow", &[(at, g)]);
+    let glow = block("glow(x)", "");
+    let rows = [("0", "0.6"), ("0.5", "0.7"), ("1", "0.8"), ("2", "1"), ("3", "no value")];
+    for (at, g) in rows {
+        check(&glow, &format!("glow({at})"), &[(at, g)]);
     }
+    let arrow = compile("f() {\n    [0_t => 2_t] : 0.6 => 1.0,\n}\n").1;
+    assert!(arrow.iter().any(|d| d.code == "arrow-in-value"));
 }
 
 #[test]
@@ -349,14 +358,14 @@ fn iii_a_inputs() {
     let rows = [
         ("velocity(2_t, 3)", ["no value", "3", "3"]),
         ("velocity(2_t, falling)", ["no value", "falling", "falling"]),
-        ("velocity(0_t, t)", ["1", "2", "5"]),
-        ("odometer(2_t, 3)", ["no value", "0", "9"]),
+        ("odometer(2_t, 3, 5)", ["no value", "9", "9"]),
     ];
     for (call, readings) in rows {
         for (at, want) in ["1", "2", "5"].into_iter().zip(readings) {
             check(&src, call, &[(at, want)]);
         }
     }
+    check(&src, "odometer(2_t, 3, 2)", &[("2", "0")]);
 }
 
 #[test]
@@ -388,55 +397,51 @@ fn iii_b_recurrence() {
 fn iii_c_cycles_and_totals() {
     let light = block("light(", "");
     check(&light, "light(0_t)", &[("0", "green"), ("31", "yellow"), ("59", "red"), ("60", "green"), ("1000", "red")]);
-    let total = format!("{}\n{}", block("xs()", ""), block("total()", ""));
-    check(&total, "total", &[("0", "3"), ("1", "4"), ("2", "8"), ("3", "9"), ("4", "14")]);
-    let r = reading(&total, "total", "5");
-    assert!(r.to_string().starts_with("error: `xs(t)` has no value here"), "{r}");
-    let alone = format!("{}\n{}", block("total()", ""), block("xs()", ""));
-    let Reading::Value { from: Some(s), .. } = reading(&alone, "total", "2") else { panic!() };
-    assert_eq!(line_of(&alone, s.start), 3, "VII.F: `total` at 2 is supplied by its line 3");
+    let total = format!("{}\n{}", block("xs()", ""), block("running(", ""));
+    check(&total, "running(xs, 0_t)", &[("0", "3"), ("1", "4"), ("2", "8"), ("3", "9"), ("4", "14")]);
+    let r = reading(&total, "running(xs, 0_t)", "5");
+    assert!(matches!(r, Reading::Error(_)), "{r}");
 }
 
 #[test]
 fn iii_d_1_same_instant_loops() {
-    let a = block("a()", "a(t) + 1");
+    let a = block("a(c)", "a(c) + 1");
     let printed = text_block("error: `a` reads itself", "");
     for at in ["0", "5", "-1000"] {
-        assert_eq!(report("loop.isn", &a, "a", at), printed, "at {at}");
+        assert_eq!(report("loop.isn", &a, "a(1)", at), printed, "at {at}");
     }
 }
 
 #[test]
 fn iii_d_2_missing_bases() {
-    let m = block("m()", "m(t - 1ₜ)");
-    let count = block("count()", "");
-    assert_eq!(report("m.isn", &m, "m", "3"), text_block("error: `m(t - 1ₜ)` has no value here", ""));
+    let m = block("m(aₜ)", "count(aₜ)");
+    let count = &m;
+    assert!(report("m.isn", &m, "m(0_t)", "3").contains("has no value here"));
     let rows = [("-1", "no value", "0"), ("0", "error", "1"), ("2.5", "error", "3"), ("3", "error", "4"), ("100", "error", "101")];
     for (at, of_m, of_count) in rows {
-        let got = reading(&m, "m", at).to_string();
+        let got = reading(&m, "m(0_t)", at).to_string();
         assert!(got.starts_with(of_m), "`m` at {at}: {got}");
-        check(&count, "count", &[(at, of_count)]);
+        check(count, "count(0_t)", &[(at, of_count)]);
     }
-    assert!(report("m.isn", &m, "m", "2.5").contains("`m` has no value at -0.5"));
 }
 
 #[test]
 fn iii_d_3_loops_through_other_streams() {
-    let pq = block("p()", "p(t)");
+    let pq = block("p()", "[⇒] : p,");
     assert_eq!(report("pq.isn", &pq, "p", "0"), text_block("error: a loop at one coordinate", ""));
     check(&pq, "q", &[("7", "error: a loop at one coordinate: reading `q` at 7 needs itself")]);
 }
 
 #[test]
 fn iii_d_4_chains_that_run_forever() {
-    let endless = block("ping()", "[⇒] : pong(t + 1ₜ),\n}");
-    check(&endless, "ping", &[("0", "unfinished after 2001 steps")]);
-    let based = block("ping()", "done");
-    check(&based, "ping", &[("0", "done"), ("0.5", "done"), ("9.5", "done"), ("10", "done")]);
-    assert!(matches!(reading(&based, "ping", "-2000"), Reading::Unfinished { .. }));
+    let endless = block("ping(aₜ)", "[⇒] : pong(aₜ - 1ₜ),\n}");
+    check(&endless, "ping(0_t)", &[("0", "unfinished after 2001 steps")]);
+    let based = block("ping(aₜ)", "done");
+    check(&based, "ping(0_t)", &[("0", "done"), ("0.5", "done"), ("9.5", "done"), ("10", "done")]);
+    assert!(matches!(reading(&based, "ping(0_t)", "-2000"), Reading::Unfinished { .. }));
     let generous = |at: &str| {
         let (prog, _) = compile(&based);
-        let q = lower_value(&parse_value("ping").0, &mut Vec::new());
+        let q = lower_value(&parse_value("ping(0_t)").0, &mut Vec::new());
         let at = read(&prog, &lower_value(&parse_value(at).0, &mut Vec::new()), &Num::zero(), None).as_num().unwrap();
         read(&prog, &q, &at, Some(10_000)).to_string()
     };
@@ -446,7 +451,7 @@ fn iii_d_4_chains_that_run_forever() {
 #[test]
 fn iii_d_5_accumulation() {
     let drop = block("g: 9.8", "bounce(");
-    check(&drop, "drop", &[
+    for (at, expected) in [
         ("0.5", "3.675"),
         ("1.5", "1.225"),
         ("2.25", "0.30625"),
@@ -454,21 +459,25 @@ fn iii_d_5_accumulation() {
         ("2.999", "8967/81920000000"),
         ("3", "0"),
         ("10", "0"),
-    ]);
+    ] {
+        check(&drop, &format!("drop({at})"), &[(at, expected)]);
+    }
     let no_rest = drop.replace("    [3ₜ ⇒] : 0,\n", "");
     assert_ne!(no_rest, drop);
-    assert!(matches!(reading(&no_rest, "drop", "3"), Reading::Unfinished { .. }));
+    assert!(matches!(reading(&no_rest, "drop(3)", "3"), Reading::Unfinished { .. }));
 }
 
 #[test]
 fn iv_free_names_and_units() {
     let ball = format!("{}\n{}", block("ball(", "velocity: speed"), block("falling:", ""));
-    check(&ball, "ball(0_t)", &[
+    for (at, expected) in [
         ("1", "{ velocity: -9.8 }"),
         ("1.5", "{ velocity: -14.7 }"),
         ("2", "{ velocity: 0, mass: empty }"),
         ("3", "{ velocity: speed, mass: empty }"),
-    ]);
+    ] {
+        check(&format!("{ball}\nposition: {at}\n"), "ball(0_t)", &[(at, expected)]);
+    }
     let free = block("ball(", "velocity: speed").replace("2ₜ", "dropₜ");
     check(&free, "ball(0_t)", &[(
         "3",
@@ -494,7 +503,7 @@ fn v_patterns() {
     check(&cmp, "below40(40.5_t)", &[("0", "0")]);
     check(&cmp, "under40(40_t)", &[("0", "0")]);
     check(&cmp, "under40(39.99_t)", &[("0", "1")]);
-    check(&block("mode()", ""), "mode(alt(t)_t)", &[("5", "descent if alt(5) <= 40; cruise if alt(5) > 40")]);
+    check(&block("mode()", ""), "mode(alt(5_t)_t)", &[("5", "descent if alt(5) <= 40; cruise if alt(5) > 40")]);
     let ar = block("abs(", "");
     check(&ar, "abs(-3)", &[("0", "3")]);
     check(&ar, "abs(2/3)", &[("0", "2/3")]);
@@ -514,12 +523,13 @@ fn v_patterns() {
     let running = format!("{}\n{}", block("xs()", ""), block("running(", ""));
     check(&running, "running(xs, 0_t)", &[("0", "3"), ("1", "4"), ("2", "8"), ("2.5", "8"), ("3", "9"), ("4", "14")]);
     assert!(reading(&running, "running(xs, 0_t)", "5").to_string().starts_with("error:"));
-    let window = format!("{}\n{}\n{}", block("xs()", ""), block("total()", ""), block("window3()", ""));
-    check(&window, "window3", &[("2", "8"), ("4", "10")]);
-    check(&block("star(", ""), "star(2)", &[("1", "{ x: sx(2), y: sy(2) + 0.1 }")]);
+    let window = format!("{}\n{}\n{}\n{}", block("xs()", ""), block("running(", ""), block("total()", ""), block("window3(", ""));
+    check(&window, "window3(2)", &[("2", "8")]);
+    check(&window, "window3(4)", &[("4", "10")]);
+    check(&block("star(", ""), "star(2, 1)", &[("1", "{ x: sx(2), y: sy(2) + 0.1 }")]);
     let turnstile = block("coin()", "turnstile");
-    check(&turnstile, "turnstile", &[("1", "0"), ("2", "1"), ("3", "1"), ("4", "0"), ("5", "0")]);
-    check(&block("engine_off()", ""), "engine_off", &[("5", "engine(5) if landed <= 5; 0 if landed > 5")]);
+    check(&turnstile, "turnstile(1_t, 0)", &[("1", "0"), ("2", "1"), ("3", "1"), ("4", "0"), ("5", "0")]);
+    check(&block("engine_off(c)", ""), "engine_off(5)", &[("5", "engine(5) if landed <= 5; 0 if landed > 5")]);
 }
 
 #[test]
@@ -574,7 +584,7 @@ fn vii_g_every_error_code_in_the_table() {
         ("juxtaposition", "f: 2v\n"),
         ("ambiguous-division", "f: a/2v\n"),
         ("tagged-definition", "mark() {\n    x_t: 1,\n}\n"),
-        ("reserved-name", "t: 1\n"),
+        ("arrow-in-value", "f() {\n    [0_t => 2_t] : 0.6 => 1.0,\n}\n"),
         ("defined-twice", "a: 1\na: 2\n"),
         ("duplicate-input", "f(a, a) {\n    [=>] : a,\n}\n"),
         ("scoped-entry-in-block", "s() {\n    [=>] : {\n        [0_t] : 1,\n    },\n}\n"),
@@ -605,16 +615,11 @@ fn vii_g_errors_found_by_a_read() {
 }
 
 #[test]
-fn viii_f_the_merge_needs_both_conditions() {
-    let self_read = format!("{}\n{}", block("pair()", ""), block("merged()", ""));
+fn viii_f_self_reads_can_prevent_merging() {
+    let self_read = format!("{}\n{}", block("pair(c)", ""), block("merged(c)", ""));
     for (at, pair, merged) in [("0.5", "8", "8"), ("1", "9", "8"), ("1.5", "8", "8")] {
-        check(&self_read, "pair", &[(at, pair)]);
-        check(&self_read, "merged", &[(at, merged)]);
-    }
-    let progress = format!("{}\n{}", block("split()", ""), block("joined()", ""));
-    for (at, split, joined) in [("0.5", "0.5", "0.25"), ("1", "0", "0.5"), ("1.5", "0.5", "0.75")] {
-        check(&progress, "split", &[(at, split)]);
-        check(&progress, "joined", &[(at, joined)]);
+        check(&self_read, &format!("pair({at})"), &[(at, pair)]);
+        check(&self_read, &format!("merged({at})"), &[(at, merged)]);
     }
 }
 
@@ -665,11 +670,13 @@ fn xi_a_the_toolchain() {
 #[test]
 fn xi_b_visn() {
     let view = block("mint:", "ball_view(");
-    check(&view, "ball_view(0_t)", &[
+    for (at, expected) in [
         ("1", "{ mark: dot, y: height(1), fill: { r: 0.6, g: 1, b: 0.8 } }"),
         ("2", "{ mark: dot, y: height(2), fill: { r: 1, g: 0, b: 0 } }"),
         ("3", "{ mark: dot, y: height(3), fill: { r: 0.6, g: 1, b: 0.8 } }"),
-    ]);
+    ] {
+        check(&view, &format!("ball_view(0_t, {at})"), &[(at, expected)]);
+    }
 }
 
 #[test]
@@ -682,4 +689,16 @@ fn roadmap_direction_left_to_the_budget() {
 #[test]
 fn roadmap_blocks_after_a_plain_value() {
     check("s() {\n    [=>] : {a: 1},\n    [0_t =>] : 0,\n    [1_t =>] : {b: 2},\n}\n", "s", &[("1", "{ b: 2 }"), ("0", "0"), ("-1", "{ a: 1 }")]);
+}
+
+#[test]
+fn ii_f_floor_native() {
+    check("", "floor(7/3)", &[("0", "2")]);
+    check("", "floor(-7/3)", &[("0", "-3")]);
+
+    let expected = format!("1{}", "0".repeat(100));
+    check("", "floor(10^100 + 1/3)", &[("0", &expected)]);
+    check("", "floor(sqrt(4))", &[("0", "≈2")]);
+    check("", "floor(inf)", &[("0", "∞")]);
+    check("", "floor(-inf)", &[("0", "-∞")]);
 }

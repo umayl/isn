@@ -1,0 +1,15 @@
+// Logic helpers in ordinary ISN.
+// Include stdlib/arithmetic.isn first; eq uses its zero helper.
+// And is p·q; or is p + q - p·q.
+
+eq(a, b) {
+    [⇒] : zero((a - b)ₜ),
+}
+
+not(p) {
+    [⇒] : 1 - p,
+}
+
+breaks(p, q) {
+    [⇒] : p·(1 - q),
+}

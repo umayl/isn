@@ -127,7 +127,7 @@ impl<'a> Parser<'a> {
         }
         let t = self.bump();
         let mut tags = Vec::new();
-        while self.kind() == Tok::Tag && !self.tok().space_before {
+        while self.kind() == Tok::Tag {
             tags.push(self.bump().span);
         }
         Some(Ident { name: t.text, span: t.span, tags })
@@ -147,6 +147,17 @@ impl<'a> Parser<'a> {
         match self.kind() {
             Tok::LParen | Tok::LBrace => {
                 let params = if self.kind() == Tok::LParen { self.params() } else { Vec::new() };
+                if self.kind() == Tok::Colon {
+                    // `f(x): v` is `f(x) { [⇒] : v }`, as `g: v` is `g { [⇒] : v }`.
+                    let colon = self.bump().span;
+                    let value = self.line_value();
+                    let span = Span::new(start, self.prev_end());
+                    let body_span = Span::new(colon.start, span.end);
+                    let scope = Scope { start: None, end: None, arrow: true, span: colon };
+                    let entry = Entry::Scoped { scope, value, span: body_span };
+                    let body = Body { entries: vec![entry], span: body_span };
+                    return Some(Item::Stream(StreamDef { name, params, body, span }));
+                }
                 if self.kind() != Tok::LBrace {
                     let t = self.tok().clone();
                     self.diags.push(
@@ -162,18 +173,7 @@ impl<'a> Parser<'a> {
             }
             Tok::Colon => {
                 self.bump();
-                self.nl_stop = true;
-                self.depth = 0;
-                let value = self.value();
-                self.nl_stop = false;
-                if !self.tok().nl_before && self.kind() != Tok::Eof {
-                    let t = self.tok().clone();
-                    self.diags.push(
-                        Diagnostic::error("syntax", format!("expected a line break, found {}", t.kind.describe()))
-                            .primary(t.span, "a top-level binding ends at the end of its line"),
-                    );
-                    self.skip_to_next_item();
-                }
+                let value = self.line_value();
                 let span = Span::new(start, self.prev_end());
                 Some(Item::Binding(Binding { name, value, span }))
             }
@@ -187,6 +187,23 @@ impl<'a> Parser<'a> {
                 None
             }
         }
+    }
+
+    /// The value after a top-level `:`, which ends at the end of its line.
+    fn line_value(&mut self) -> Expr {
+        self.nl_stop = true;
+        self.depth = 0;
+        let value = self.value();
+        self.nl_stop = false;
+        if !self.tok().nl_before && self.kind() != Tok::Eof {
+            let t = self.tok().clone();
+            self.diags.push(
+                Diagnostic::error("syntax", format!("expected a line break, found {}", t.kind.describe()))
+                    .primary(t.span, "a top-level binding ends at the end of its line"),
+            );
+            self.skip_to_next_item();
+        }
+        value
     }
 
     /// Skips to the next name that starts a line outside brackets.
@@ -736,6 +753,14 @@ mod tests {
     fn bindings_end_at_line_breaks() {
         let f = ok("g: 9.8\nlbf: 4.448222*N\nfalling: -9.8*t\n");
         assert_eq!(f.items.len(), 3);
+    }
+
+    #[test]
+    fn whitespace_before_input_tags_does_not_change_anchors() {
+        let f = ok("s(x _t, y ₜ, z // comment\n _t) { [=>] : 1, }\n");
+        let Item::Stream(s) = &f.items[0] else { panic!() };
+        assert_eq!(s.params.len(), 3);
+        assert!(s.params.iter().all(Param::is_anchor));
     }
 
     #[test]

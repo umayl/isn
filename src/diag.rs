@@ -31,6 +31,12 @@ pub struct Label {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Fix {
+    pub span: Span,
+    pub replacement: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Diagnostic {
     pub severity: Severity,
     /// A stable identifier, such as `juxtaposition` or `never-wins`.
@@ -41,6 +47,8 @@ pub struct Diagnostic {
     pub context: Vec<Span>,
     /// `note: …` and `help: …` lines, in order.
     pub notes: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<Fix>,
 }
 
 impl Diagnostic {
@@ -52,6 +60,7 @@ impl Diagnostic {
             labels: Vec::new(),
             context: Vec::new(),
             notes: Vec::new(),
+            fixes: Vec::new(),
         }
     }
 
@@ -98,6 +107,11 @@ impl Diagnostic {
         self
     }
 
+    pub fn fix(mut self, span: Span, replacement: &str) -> Self {
+        self.fixes.push(Fix { span, replacement: replacement.into() });
+        self
+    }
+
     pub fn location(&self) -> Option<Span> {
         self.labels.first().map(|l| l.span)
     }
@@ -110,14 +124,30 @@ pub struct Source<'a> {
     line_starts: Vec<usize>,
 }
 
+pub(crate) fn line_starts(text: &str) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    let mut starts = vec![0];
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            i += 1;
+            if bytes.get(i) == Some(&b'\n') {
+                i += 1;
+            }
+            starts.push(i);
+        } else if bytes[i] == b'\n' {
+            i += 1;
+            starts.push(i);
+        } else {
+            i += 1;
+        }
+    }
+    starts
+}
+
 impl<'a> Source<'a> {
     pub fn new(name: &'a str, text: &'a str) -> Self {
-        let mut line_starts = vec![0];
-        for (i, b) in text.bytes().enumerate() {
-            if b == b'\n' {
-                line_starts.push(i + 1);
-            }
-        }
+        let line_starts = line_starts(text);
         Source { name, text, line_starts }
     }
 

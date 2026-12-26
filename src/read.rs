@@ -2,7 +2,7 @@
 //! the line that supplied it; a comparison against a free name splits the reading into cases.
 
 use crate::ast::{BinOp, Body, Entry, Expr, ExprKind, Link, Span};
-use crate::desugar::{CScope, Program, RESERVED};
+use crate::desugar::{CScope, NameResolution, Program, RESERVED};
 use crate::diag::Diagnostic;
 use crate::num::Num;
 use crate::sym::{Poly, SymError};
@@ -131,6 +131,9 @@ impl fmt::Display for Reading {
                 write!(f, "depends on {}", names.join(", "))
             }
             Reading::Cases(cases) => {
+                if let Some(text) = point_with_gap_elsewhere(cases) {
+                    return f.write_str(&text);
+                }
                 let parts: Vec<String> = cases
                     .iter()
                     .map(|(conds, r)| {
@@ -142,6 +145,24 @@ impl fmt::Display for Reading {
             }
         }
     }
+}
+
+fn point_with_gap_elsewhere(cases: &[(Vec<Cond>, Reading)]) -> Option<String> {
+    let [(lower, Reading::Gap { .. }), (point, value @ Reading::Value { .. }), (upper, Reading::Gap { .. })] = cases else {
+        return None;
+    };
+    let ([lower], [point], [upper]) = (lower.as_slice(), point.as_slice(), upper.as_slice()) else {
+        return None;
+    };
+    let (None, Some((low, false)), Some((high, false)), None) =
+        (&lower.range.lo, &lower.range.hi, &upper.range.lo, &upper.range.hi)
+    else {
+        return None;
+    };
+    if lower.atom != point.atom || point.atom != upper.atom || low != high || point.range.point() != Some(low) {
+        return None;
+    }
+    Some(format!("{value} when {point}; no value otherwise"))
 }
 
 /// A range of values for one atom; each end is `(value, closed)`, and `None` is unbounded.
@@ -218,6 +239,7 @@ type R<T> = Result<T, Abort>;
 enum Arg {
     Val(Reading),
     Stream(usize),
+    Free(String, Reading),
 }
 
 struct Inst {
@@ -226,11 +248,10 @@ struct Inst {
     key: String,
 }
 
-/// The scopes a value is clipped by, innermost first. Only `progress` looks at them.
+/// The innermost scope covering the entry being read, for the execution trace.
 struct ClipNode {
     lo: Poly,
     hi: Poly,
-    parent: Clip,
 }
 
 type Clip = Option<Rc<ClipNode>>;
@@ -260,21 +281,192 @@ enum Layer<'b> {
     Maybe { body: Option<&'b Body>, reading: Reading },
 }
 
-const NATIVES: [&str; 4] = ["exp", "sin", "cos", "sqrt"];
+const NATIVES: [&str; 5] = ["exp", "sin", "cos", "sqrt", "floor"];
+
+pub(crate) fn is_native_name(name: &str) -> bool {
+    NATIVES.contains(&name)
+}
+
+pub(crate) fn is_native_call(name: &str, arity: usize) -> bool {
+    is_native_name(name) && arity == 1
+}
 
 pub struct Reader<'p> {
     prog: &'p Program,
     budget: Option<u64>,
     steps: u64,
-    needs_clip: Vec<bool>,
     memo: HashMap<String, Reading>,
     active: HashSet<String>,
     assume: BTreeMap<String, Interval>,
+    observation: Option<Observation>,
+    execution: Option<ExecutionRecorder>,
+    upflow: Option<UpflowRecorder>,
+    bound_depth: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum ExecutionArgumentValue {
+    Value(Reading),
+    Stream(String),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ExecutionArgument {
+    pub parameter: String,
+    pub parameter_span: Span,
+    pub anchor: bool,
+    pub span: Span,
+    pub value: ExecutionArgumentValue,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ExecutionCall {
+    pub parent: Option<usize>,
+    pub span: Span,
+    pub stream: String,
+    pub arguments: Vec<ExecutionArgument>,
+    pub coordinate: Result<Poly, Reading>,
+    pub coverage: bool,
+    pub cached: bool,
+    pub scope: Option<ExecutionScope>,
+    pub direct_result: Option<usize>,
+    last_child: Option<usize>,
+    key: Option<String>,
+    pub reading: Option<Reading>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ExecutionScope {
+    pub span: Span,
+    pub lo: Poly,
+    pub hi: Poly,
+}
+
+pub(crate) enum Execution {
+    Complete(Vec<ExecutionCall>),
+    Conditional,
+    Depends(Vec<String>),
+    Unfinished(u64),
+}
+
+struct ExecutionRecorder {
+    calls: Vec<ExecutionCall>,
+    current: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct UpflowNode {
+    pub stream: String,
+    pub span: Span,
+    pub at: Result<Poly, Reading>,
+    pub kind: DependencyKind,
+    pub coverage: Option<CoverageCheck>,
+    pub fallback: Option<FallbackCheck>,
+    pub cached_from: Option<usize>,
+    pub from: Option<Span>,
+    pub reading: Reading,
+    pub dependencies: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DependencyKind {
+    Value,
+    Argument,
+    Coverage,
+    Fallback,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CoverageOutcome {
+    Covers,
+    DoesNotCover,
+    Indeterminate,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CoverageCheck {
+    pub entry: Span,
+    pub outcome: CoverageOutcome,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct FallbackCheck {
+    pub entry: Span,
+    pub key: String,
+}
+
+pub(crate) enum Upflow {
+    Complete { reading: Reading, roots: Vec<usize>, nodes: Vec<UpflowNode> },
+    Conditional,
+    Depends(Vec<String>),
+    Unfinished(u64),
+}
+
+struct UpflowRecorder {
+    roots: Vec<usize>,
+    nodes: Vec<UpflowNode>,
+    stack: Vec<usize>,
+    memo: HashMap<String, usize>,
+    captures: Vec<UpflowCapture>,
+    coverage: Vec<CoverageContext>,
+}
+
+struct UpflowCapture {
+    stream: usize,
+    span: Span,
+    depth: usize,
+    dependencies: Vec<usize>,
+}
+
+struct CoverageContext {
+    entry: Span,
+    depth: usize,
+    dependencies: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Observe {
+    Expression(Span),
+    Input(Span),
+    Child(Span),
+}
+
+struct Observation {
+    target: Observe,
+    value: Option<Reading>,
+    ambiguous: bool,
+}
+
+impl Observation {
+    fn record(&mut self, reading: &Reading) {
+        match &self.value {
+            Some(first) if first != reading => self.ambiguous = true,
+            None => self.value = Some(reading.clone()),
+            _ => {}
+        }
+    }
 }
 
 /// Reads `query` at coordinate `at`. The host supplies the step budget; `None` means unbounded.
 pub fn read(prog: &Program, query: &Expr, at: &Num, budget: Option<u64>) -> Reading {
-    let needs_clip = needs_clip(prog);
+    read_with_provenance(prog, query, at, budget, false)
+}
+
+pub(crate) fn read_for_editor(prog: &Program, query: &Expr, at: &Num, budget: Option<u64>) -> Reading {
+    read_with_provenance(prog, query, at, budget, true)
+}
+
+fn read_with_provenance(prog: &Program, query: &Expr, at: &Num, budget: Option<u64>, preserve_provenance: bool) -> Reading {
+    read_inner(prog, query, at, budget, preserve_provenance, None).expect("an ordinary read always returns a reading")
+}
+
+pub(crate) fn read_observed(prog: &Program, query: &Expr, at: &Num, budget: Option<u64>, target: Observe) -> Option<Reading> {
+    read_inner(prog, query, at, budget, true, Some(target))
+}
+
+fn read_inner(
+    prog: &Program, query: &Expr, at: &Num, budget: Option<u64>, preserve_provenance: bool, target: Option<Observe>,
+) -> Option<Reading> {
     let mut work = vec![BTreeMap::new()];
     let mut cases: Vec<(BTreeMap<String, Interval>, Reading)> = Vec::new();
     let mut steps = 0;
@@ -283,16 +475,30 @@ pub fn read(prog: &Program, query: &Expr, at: &Num, budget: Option<u64>) -> Read
             prog,
             budget,
             steps,
-            needs_clip: needs_clip.clone(),
             memo: HashMap::new(),
             active: HashSet::new(),
             assume: assume.clone(),
+            observation: target.map(|target| Observation { target, value: None, ambiguous: false }),
+            execution: None,
+            upflow: None,
+            bound_depth: 0,
         };
         let top = Frame { inst: None, c: Ok(Poly::num(at.clone())), entry: 0, clip: None };
         let out = r.eval(query, &top);
         steps = r.steps;
         match out {
-            Ok(reading) => cases.push((assume, reading)),
+            Ok(reading) => {
+                let reading = if let Some(observation) = r.observation {
+                    // A source occurrence may execute more than once, including recursively.
+                    if observation.ambiguous {
+                        return None;
+                    }
+                    observation.value?
+                } else {
+                    reading
+                };
+                cases.push((assume, reading));
+            }
             Err(Abort::Split { atom, at }) => {
                 let current = assume.get(&atom).cloned().unwrap_or_else(Interval::all);
                 for part in current.split(&at).into_iter().rev() {
@@ -301,20 +507,83 @@ pub fn read(prog: &Program, query: &Expr, at: &Num, budget: Option<u64>) -> Read
                     work.push(next);
                 }
             }
-            Err(Abort::Depends(names)) => cases.push((assume, Reading::Depends(names))),
-            Err(Abort::Unfinished) => return Reading::Unfinished { steps },
+            Err(Abort::Depends(names)) => {
+                if target.is_some() {
+                    return None;
+                }
+                cases.push((assume, Reading::Depends(names)));
+            }
+            Err(Abort::Unfinished) => return Some(Reading::Unfinished { steps }),
         }
     }
-    merge_cases(cases)
+    Some(merge_cases(cases, preserve_provenance))
 }
 
-fn merge_cases(mut cases: Vec<(BTreeMap<String, Interval>, Reading)>) -> Reading {
+/// Records actual stream reads from a single unconditional execution. Scope checks and cached
+/// calls are included; this is an execution record, not a graph of proven value dependencies.
+pub(crate) fn execution(prog: &Program, query: &Expr, at: &Num, budget: Option<u64>) -> Execution {
+    let mut reader = Reader {
+        prog,
+        budget,
+        steps: 0,
+        memo: HashMap::new(),
+        active: HashSet::new(),
+        assume: BTreeMap::new(),
+        observation: None,
+        execution: Some(ExecutionRecorder { calls: Vec::new(), current: None }),
+        upflow: None,
+        bound_depth: 0,
+    };
+    let top = Frame { inst: None, c: Ok(Poly::num(at.clone())), entry: 0, clip: None };
+    match reader.eval(query, &top) {
+        Ok(_) => Execution::Complete(reader.execution.expect("execution recorder").calls),
+        Err(Abort::Split { .. }) => Execution::Conditional,
+        Err(Abort::Depends(names)) => Execution::Depends(names),
+        Err(Abort::Unfinished) => Execution::Unfinished(reader.steps),
+    }
+}
+
+/// Reads `query` and records the stream reads that contribute to that execution.
+pub(crate) fn upflow(prog: &Program, query: &Expr, at: &Num, budget: Option<u64>) -> Upflow {
+    let mut reader = Reader {
+        prog,
+        budget,
+        steps: 0,
+        memo: HashMap::new(),
+        active: HashSet::new(),
+        assume: BTreeMap::new(),
+        observation: None,
+        execution: None,
+        upflow: Some(UpflowRecorder {
+            roots: Vec::new(),
+            nodes: Vec::new(),
+            stack: Vec::new(),
+            memo: HashMap::new(),
+            captures: Vec::new(),
+            coverage: Vec::new(),
+        }),
+        bound_depth: 0,
+    };
+    let top = Frame { inst: None, c: Ok(Poly::num(at.clone())), entry: 0, clip: None };
+    match reader.eval(query, &top) {
+        Ok(reading) => Upflow::Complete {
+            reading,
+            roots: reader.upflow.as_ref().expect("upflow recorder").roots.clone(),
+            nodes: reader.upflow.expect("upflow recorder").nodes,
+        },
+        Err(Abort::Split { .. }) => Upflow::Conditional,
+        Err(Abort::Depends(names)) => Upflow::Depends(names),
+        Err(Abort::Unfinished) => Upflow::Unfinished(reader.steps),
+    }
+}
+
+fn merge_cases(mut cases: Vec<(BTreeMap<String, Interval>, Reading)>, preserve_provenance: bool) -> Reading {
     let mut merged = true;
     while merged {
         merged = false;
         for i in 0..cases.len().saturating_sub(1) {
             let (a, b) = (&cases[i], &cases[i + 1]);
-            if a.1.key() != b.1.key() || a.0.len() != b.0.len() {
+            if (if preserve_provenance { a.1 != b.1 } else { a.1.key() != b.1.key() }) || a.0.len() != b.0.len() {
                 continue;
             }
             let differ: Vec<&String> = a.0.keys().filter(|k| a.0.get(*k) != b.0.get(*k)).collect();
@@ -347,68 +616,6 @@ fn merge_cases(mut cases: Vec<(BTreeMap<String, Interval>, Reading)>) -> Reading
     )
 }
 
-/// Streams whose readings can depend on the scopes they are clipped by: those that use
-/// `progress`, or call a stream with inputs that does, or call one of their own inputs.
-fn needs_clip(prog: &Program) -> Vec<bool> {
-    let calls: Vec<(bool, Vec<String>)> = prog
-        .streams
-        .iter()
-        .map(|s| {
-            let mut uses = false;
-            let mut names = Vec::new();
-            for e in &s.entries {
-                for x in [&e.value].into_iter().chain(match &e.scope {
-                    CScope::Range { lo, hi, .. } => vec![lo, hi],
-                    CScope::Catcher { .. } => vec![],
-                }) {
-                    collect(x, &mut uses, &mut names);
-                }
-            }
-            (uses, names)
-        })
-        .collect();
-    let mut needs: Vec<bool> = calls.iter().map(|(u, _)| *u).collect();
-    loop {
-        let mut changed = false;
-        for (i, (_, names)) in calls.iter().enumerate() {
-            if needs[i] {
-                continue;
-            }
-            let s = &prog.streams[i];
-            let hit = names.iter().any(|n| {
-                s.params.iter().any(|p| &p.name == n)
-                    || prog.index.get(n).is_some_and(|&j| needs[j] && !prog.streams[j].params.is_empty())
-            });
-            if hit {
-                needs[i] = true;
-                changed = true;
-            }
-        }
-        if !changed {
-            return needs;
-        }
-    }
-}
-
-fn collect(e: &Expr, uses: &mut bool, names: &mut Vec<String>) {
-    e.walk(&mut |x| match &x.kind {
-        ExprKind::Name(n) if n == "progress" => *uses = true,
-        ExprKind::Call(c, _) => {
-            if let ExprKind::Name(n) = &c.kind {
-                names.push(n.clone());
-            }
-        }
-        ExprKind::Block(b) => {
-            for ch in &b.entries {
-                if let Entry::Call { name, .. } = ch {
-                    names.push(name.name.clone());
-                }
-            }
-        }
-        _ => {}
-    });
-}
-
 /// The next move of the value reader: a part to read, or a reading and the memo key of the
 /// instance it came from.
 enum Next<'e> {
@@ -418,15 +625,17 @@ enum Next<'e> {
 
 /// A value waiting for the reading of one of its parts.
 enum Cont<'e> {
+    /// The expression a caller asked to observe: records the reading and passes it on.
+    Observe,
     /// `-x`, with the span of `x`.
     Neg(Span),
     /// A chain, read left to right: the span of its first operand, its links, the link whose
     /// operand is awaited, and the number so far, none before the first operand.
     Fold { first: Span, links: Links<'e>, i: usize, acc: Option<Poly> },
     /// A call of a name that is not a stream, and the inputs read so far.
-    Free { span: Span, n: &'e str, args: &'e [Expr], parts: Vec<String> },
+    Free { span: Span, n: String, args: &'e [Expr], parts: Vec<String> },
     /// `exp`, `sin`, `cos` or `sqrt`, waiting for its input as a number.
-    Native { span: Span, n: &'e str, part: String },
+    Native { span: Span, n: String, part: String },
     /// A stream with no inputs, waiting for the coordinate at this span.
     At { span: Span, s: usize, coord: Span },
     /// A call of a stream, and the inputs read so far.
@@ -450,6 +659,7 @@ impl<'e> Links<'e> {
     }
 }
 
+
 fn child_name(e: &Entry) -> Option<&str> {
     match e {
         Entry::Keyed { name, .. } | Entry::Call { name, .. } => Some(&name.name),
@@ -472,7 +682,7 @@ fn coord_key(c: &Coord) -> String {
 }
 
 pub fn line_of(src: &str, offset: usize) -> usize {
-    src[..offset.min(src.len())].bytes().filter(|&b| b == b'\n').count() + 1
+    crate::diag::line_starts(src).partition_point(|&start| start <= offset.min(src.len()))
 }
 
 impl<'p> Reader<'p> {
@@ -557,9 +767,20 @@ impl<'p> Reader<'p> {
     fn run<'e>(&mut self, mut next: Next<'e>, f: &Frame, mut conts: Vec<Cont<'e>>) -> R<(Reading, Option<String>)> {
         loop {
             next = match next {
-                Next::Eval(e) => self.step(e, f, &mut conts)?,
+                Next::Eval(e) => {
+                    if self.observation.as_ref().is_some_and(|o| matches!(o.target, Observe::Expression(span) if span == e.span)) {
+                        conts.push(Cont::Observe);
+                    }
+                    self.step(e, f, &mut conts)?
+                }
                 Next::Value(r, key) => match conts.pop() {
                     None => return Ok((r, key)),
+                    Some(Cont::Observe) => {
+                        if let Some(observation) = &mut self.observation {
+                            observation.record(&r);
+                        }
+                        Next::Value(r, key)
+                    }
                     Some(k) => self.give(k, r, f, &mut conts)?,
                 },
             };
@@ -605,6 +826,9 @@ impl<'p> Reader<'p> {
     /// Hands the reading of a part to the value waiting for it.
     fn give<'e>(&mut self, k: Cont<'e>, r: Reading, f: &Frame, conts: &mut Vec<Cont<'e>>) -> R<Next<'e>> {
         match k {
+            Cont::Observe => {
+                unreachable!("observations preserve the read's memo key in run")
+            }
             Cont::Neg(operand) => Ok(Next::Value(
                 match self.number(operand, r) {
                     Ok(p) => Reading::value(p.neg()),
@@ -660,25 +884,46 @@ impl<'p> Reader<'p> {
                     }
                     r => return Ok(Next::Value(r, None)),
                 }
-                Ok(self.free(span, n, args, parts, f, conts))
+                Ok(self.free(span, &n, args, parts, f, conts))
             }
-            Cont::Native { span, n, part } => Ok(Next::Value(self.native(span, n, &part, r), None)),
+            Cont::Native { span, n, part } => Ok(Next::Value(self.native(span, &n, &part, r), None)),
             Cont::At { span, s, coord } => {
                 let c: Coord = match r {
                     Reading::Value { value: Value::Sym(p), .. } => Ok(p),
                     Reading::Value { .. } => {
+                        self.discard_failed_upflow_capture(span, s);
                         return Ok(Next::Value(Reading::error(coord, "a coordinate must be a number", "a block"), None));
                     }
                     r if r.is_no_value() => Err(r),
-                    r => return Ok(Next::Value(r, None)),
+                    r => {
+                        self.discard_failed_upflow_capture(span, s);
+                        return Ok(Next::Value(r, None));
+                    }
                 };
                 self.read_at(span, s, c, f)
             }
             Cont::Inputs { span, s, args, mut vals } => {
                 if matches!(r, Reading::Error(_)) {
+                    self.discard_failed_upflow_capture(span, s);
                     return Ok(Next::Value(r, None));
                 }
-                vals.push(Arg::Val(r));
+                let free = match (&args[vals.len()].kind, &r) {
+                    (ExprKind::Name(name), Reading::Value { value: Value::Sym(p), .. }) if p.is_symbolic() => {
+                        match self.prog.resolve_name(name, self.param(f, name).is_some()) {
+                            NameResolution::Free => Some(name.clone()),
+                            NameResolution::Input => match self.param(f, name) {
+                                Some(Arg::Free(original, _)) => Some(original.clone()),
+                                _ => None,
+                            },
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                vals.push(match free {
+                    Some(name) => Arg::Free(name, r),
+                    None => Arg::Val(r),
+                });
                 self.inputs(span, s, args, vals, f, conts)
             }
         }
@@ -717,61 +962,24 @@ impl<'p> Reader<'p> {
     }
 
     fn name<'e>(&mut self, e: &Expr, n: &str, f: &Frame, conts: &mut Vec<Cont<'e>>) -> R<Next<'e>> {
-        if n == "t" {
-            let r = match &f.c {
-                Ok(p) => Reading::value(p.clone()),
-                Err(r) => r.clone(),
-            };
-            return Ok(Next::Value(r, None));
-        }
-        if n == "progress" {
-            return Ok(Next::Value(self.progress(e, f)?, None));
-        }
-        if let Some(arg) = self.param(f, n) {
-            return match arg.clone() {
-                Arg::Val(r) => Ok(Next::Value(r, None)),
+        match self.prog.resolve_name(n, self.param(f, n).is_some()) {
+            NameResolution::Input => return match self.param(f, n).expect("resolved input").clone() {
+                Arg::Val(r) | Arg::Free(_, r) => Ok(Next::Value(r, None)),
                 Arg::Stream(s) => self.stream(e.span, s, &[], f, conts),
-            };
-        }
-        if let Some(&s) = self.prog.index.get(n) {
-            return self.stream(e.span, s, &[], f, conts);
+            },
+            NameResolution::Stream(s) => return self.stream(e.span, s, &[], f, conts),
+            NameResolution::Free => {}
+            NameResolution::Reserved => unreachable!("reserved names handled above"),
         }
         Ok(Next::Value(Reading::value(self.atom(n)), None))
-    }
-
-    fn progress(&mut self, e: &Expr, f: &Frame) -> R<Reading> {
-        let c = match &f.c {
-            Ok(c) => c.clone(),
-            Err(r) => return Ok(r.clone()),
-        };
-        let (mut lo, mut hi) = (Poly::num(Num::NegInf), Poly::num(Num::PosInf));
-        let mut node = f.clip.clone();
-        while let Some(n) = node {
-            if self.cmp(&n.lo, &lo)? == Ordering::Greater {
-                lo = n.lo.clone();
-            }
-            if self.cmp(&n.hi, &hi)? == Ordering::Less {
-                hi = n.hi.clone();
-            }
-            node = n.parent.clone();
-        }
-        let infinite = |p: &Poly| p.as_num().is_some_and(|n| n.is_infinite());
-        if infinite(&lo) || infinite(&hi) {
-            return Ok(Reading::error(e.span, "`progress` needs a finite scope", "the enclosing scope is infinite"));
-        }
-        if self.cmp(&lo, &hi)? == Ordering::Equal {
-            return Ok(Reading::error(e.span, "`progress` has no meaning in a point scope", "the enclosing scope is a point"));
-        }
-        let out = c.sub(&lo).and_then(|d| hi.sub(&lo).and_then(|w| d.div(&w)));
-        Ok(match out {
-            Ok(p) => Reading::value(p),
-            Err(err) => Reading::error(e.span, err.to_string(), "progress"),
-        })
     }
 
     /// A call by name. Returns the reading, and the memo key of the instance read when it was one.
     fn call(&mut self, span: Span, n: &str, name_span: Span, args: &[Expr], f: &Frame) -> R<(Reading, Option<String>)> {
         let mut conts = Vec::new();
+        if self.observation.as_ref().is_some_and(|o| matches!(o.target, Observe::Expression(target) if target == span)) {
+            conts.push(Cont::Observe);
+        }
         let next = self.call_in(span, n, name_span, args, f, &mut conts)?;
         self.run(next, f, conts)
     }
@@ -784,9 +992,10 @@ impl<'p> Reader<'p> {
                 None,
             ));
         }
-        if let Some(arg) = self.param(f, n) {
-            return match arg.clone() {
+        match self.prog.resolve_name(n, self.param(f, n).is_some()) {
+            NameResolution::Input => return match self.param(f, n).expect("resolved input").clone() {
                 Arg::Stream(s) => self.stream(span, s, args, f, conts),
+                Arg::Free(name, _) => Ok(self.free(span, &name, args, Vec::new(), f, conts)),
                 Arg::Val(_) => {
                     let inner: Vec<&str> = args.iter().map(|a| self.text(a.span)).collect();
                     Ok(Next::Value(
@@ -795,16 +1004,16 @@ impl<'p> Reader<'p> {
                         None,
                     ))
                 }
-            };
-        }
-        if let Some(&s) = self.prog.index.get(n) {
-            return self.stream(span, s, args, f, conts);
+            },
+            NameResolution::Stream(s) => return self.stream(span, s, args, f, conts),
+            NameResolution::Free => {}
+            NameResolution::Reserved => unreachable!("reserved names handled above"),
         }
         Ok(self.free(span, n, args, Vec::new(), f, conts))
     }
 
     /// A call of a name that is not a stream: its inputs, read one after another, name an atom.
-    fn free<'e>(&mut self, span: Span, n: &'e str, args: &'e [Expr], mut parts: Vec<String>, f: &Frame, conts: &mut Vec<Cont<'e>>) -> Next<'e> {
+    fn free<'e>(&mut self, span: Span, n: &str, args: &'e [Expr], mut parts: Vec<String>, f: &Frame, conts: &mut Vec<Cont<'e>>) -> Next<'e> {
         while let Some(a) = args.get(parts.len()) {
             if let ExprKind::Name(m) = &a.kind
                 && (self.prog.index.contains_key(m) || matches!(self.param(f, m), Some(Arg::Stream(_))))
@@ -812,23 +1021,28 @@ impl<'p> Reader<'p> {
                 parts.push(m.clone());
                 continue;
             }
-            conts.push(Cont::Free { span, n, args, parts });
+            conts.push(Cont::Free { span, n: n.to_string(), args, parts });
             return Next::Eval(a);
         }
-        if NATIVES.contains(&n) && parts.len() == 1 {
+        if is_native_call(n, parts.len()) {
             let part = parts.pop().expect("one input");
-            conts.push(Cont::Native { span, n, part });
+            conts.push(Cont::Native { span, n: n.to_string(), part });
             return Next::Eval(&args[0]);
         }
         Next::Value(Reading::value(self.atom(&format!("{n}({})", parts.join(", ")))), None)
     }
 
-    /// `exp`, `sin`, `cos` and `sqrt` of the reading `r` of their input, approximate, unless a
-    /// stream of the same name is defined.
+    /// A native function of the reading `r` of its input, unless a stream of the same name is defined.
     fn native(&self, span: Span, n: &str, part: &str, r: Reading) -> Reading {
         let Some(x) = r.as_num() else {
             return Reading::value(self.atom(&format!("{n}({part})")));
         };
+        if n == "floor" {
+            return match x.floor() {
+                Ok(y) => Reading::value(Poly::num(y)),
+                Err(e) => Reading::error(span, e.to_string(), "no value"),
+            };
+        }
         let v = x.to_f64();
         let y = match n {
             "exp" => v.exp(),
@@ -854,6 +1068,7 @@ impl<'p> Reader<'p> {
             return match args {
                 [] => self.read_at(span, s, f.c.clone(), f),
                 [a] => {
+                    self.start_upflow_capture(span, s);
                     conts.push(Cont::At { span, s, coord: a.span });
                     Ok(Next::Eval(a))
                 }
@@ -872,13 +1087,51 @@ impl<'p> Reader<'p> {
             };
             return Ok(Next::Value(Reading::error(span, msg, "wrong number of inputs"), None));
         }
+        self.start_upflow_capture(span, s);
         self.inputs(span, s, args, Vec::new(), f, conts)
+    }
+
+    fn start_upflow_capture(&mut self, span: Span, stream: usize) {
+        if let Some(upflow) = &mut self.upflow {
+            upflow.captures.push(UpflowCapture {
+                stream,
+                span,
+                depth: upflow.stack.len(),
+                dependencies: Vec::new(),
+            });
+        }
+    }
+
+    fn discard_failed_upflow_capture(&mut self, span: Span, stream: usize) {
+        let Some(upflow) = &mut self.upflow else { return };
+        let matches = upflow.captures.last().is_some_and(|capture| capture.span == span && capture.stream == stream);
+        if !matches {
+            return;
+        }
+        let capture = upflow.captures.pop().expect("matching upflow capture");
+        if let Some(parent_capture) = upflow.captures.last_mut()
+            && upflow.stack.len() == parent_capture.depth
+        {
+            parent_capture.dependencies.extend(capture.dependencies);
+        } else if let Some(parent) = upflow.stack.last().copied() {
+            upflow.nodes[parent].dependencies.extend(capture.dependencies);
+        } else {
+            upflow.roots.extend(capture.dependencies);
+        }
+    }
+
+    fn mark_upflow_fallback(&mut self, start: Option<usize>, span: Span, key: &str) {
+        let Some(upflow) = &mut self.upflow else { return };
+        let Some(start) = start else { return };
+        let Some(id) = (start..upflow.nodes.len()).rev().find(|&id| upflow.nodes[id].span == span) else { return };
+        upflow.nodes[id].kind = DependencyKind::Fallback;
+        upflow.nodes[id].fallback = Some(FallbackCheck { entry: span, key: key.to_string() });
     }
 
     /// A stream with no inputs, read at `c`.
     fn read_at<'e>(&mut self, span: Span, s: usize, c: Coord, f: &Frame) -> R<Next<'e>> {
         let inst = Rc::new(Inst { stream: s, args: Vec::new(), key: self.prog.streams[s].name.clone() });
-        let (r, key) = self.read_inst(span, &inst, c, None, f)?;
+        let (r, key) = self.read_inst(span, &inst, &[], c, None, f)?;
         Ok(Next::Value(r, Some(key)))
     }
 
@@ -905,6 +1158,12 @@ impl<'p> Reader<'p> {
             return Ok(Next::Eval(a));
         }
         let st = &prog.streams[s];
+        if let Some(observation) = &mut self.observation
+            && let Observe::Input(target) = observation.target
+                && let Some(i) = st.params.iter().position(|p| p.span == target)
+                    && let Arg::Val(reading) | Arg::Free(_, reading) = &vals[i] {
+                        observation.record(reading);
+                    }
         let key = format!(
             "{}({})",
             st.name,
@@ -912,16 +1171,135 @@ impl<'p> Reader<'p> {
                 .map(|v| match v {
                     Arg::Val(r) => r.key(),
                     Arg::Stream(t) => format!("&{}", prog.streams[*t].name),
+                    Arg::Free(name, r) => format!("&free:{name}:{}", r.key()),
                 })
                 .collect::<Vec<_>>()
                 .join(",")
         );
         let inst = Rc::new(Inst { stream: s, args: vals, key });
-        let (r, key) = self.read_inst(span, &inst, f.c.clone(), f.clip.clone(), f)?;
+        let (r, key) = self.read_inst(span, &inst, args, f.c.clone(), f.clip.clone(), f)?;
         Ok(Next::Value(r, Some(key)))
     }
 
-    fn read_inst(&mut self, span: Span, inst: &Rc<Inst>, c: Coord, clip: Clip, f: &Frame) -> R<(Reading, String)> {
+    fn read_inst(&mut self, span: Span, inst: &Rc<Inst>, args: &[Expr], c: Coord, clip: Clip, f: &Frame) -> R<(Reading, String)> {
+        let upflow_node = self.upflow.as_mut().map(|upflow| {
+            let depth = upflow.stack.len();
+            let is_target = upflow
+                .captures
+                .last()
+                .is_some_and(|capture| capture.span == span && capture.stream == inst.stream);
+            let captured = if is_target {
+                upflow.captures.pop().map(|capture| capture.dependencies).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let argument = upflow.captures.last().is_some_and(|capture| capture.depth == depth);
+            let coverage = !argument && upflow.coverage.last().is_some_and(|context| context.depth == depth);
+            let kind = if argument {
+                DependencyKind::Argument
+            } else if coverage {
+                DependencyKind::Coverage
+            } else {
+                DependencyKind::Value
+            };
+            let id = upflow.nodes.len();
+            upflow.nodes.push(UpflowNode {
+                stream: self.prog.streams[inst.stream].name.clone(),
+                span,
+                at: c.clone(),
+                kind,
+                coverage: None,
+                fallback: None,
+                cached_from: None,
+                from: None,
+                reading: Reading::Unfinished { steps: 0 },
+                dependencies: captured,
+            });
+            if coverage
+                && let Some(context) = upflow.coverage.last_mut() {
+                    context.dependencies.push(id);
+                }
+            upflow.stack.push(id);
+            id
+        });
+        let event = self.execution.as_mut().map(|execution| {
+            let index = execution.calls.len();
+            if let Some(parent) = execution.current {
+                execution.calls[parent].last_child = Some(index);
+            }
+            execution.calls.push(ExecutionCall {
+                parent: execution.current,
+                span,
+                stream: self.prog.streams[inst.stream].name.clone(),
+                arguments: inst.args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| {
+                        let expression = &args[index];
+                        let parameter = &self.prog.streams[inst.stream].params[index];
+                        ExecutionArgument {
+                            parameter: parameter.name.clone(),
+                            parameter_span: parameter.span,
+                            anchor: parameter.anchor,
+                            span: expression.span,
+                            value: match arg {
+                                Arg::Val(reading) | Arg::Free(_, reading) => ExecutionArgumentValue::Value(reading.clone()),
+                                Arg::Stream(stream) => ExecutionArgumentValue::Stream(self.prog.streams[*stream].name.clone()),
+                            },
+                        }
+                    })
+                    .collect(),
+                coordinate: c.clone(),
+                coverage: self.bound_depth > 0,
+                cached: false,
+                scope: None,
+                direct_result: None,
+                last_child: None,
+                key: None,
+                reading: None,
+            });
+            execution.current = Some(index);
+            index
+        });
+        let result = self.read_inst_inner(span, inst, c, clip, f);
+        if let Some(index) = event {
+            let execution = self.execution.as_mut().expect("execution recorder");
+            if let Ok((reading, key)) = &result {
+                execution.calls[index].reading = Some(reading.clone());
+                execution.calls[index].key = Some(key.clone());
+            }
+            execution.current = execution.calls[index].parent;
+        }
+        if let (Some(upflow), Some(id)) = (&mut self.upflow, upflow_node) {
+            assert_eq!(upflow.stack.pop(), Some(id), "upflow calls finish in stack order");
+            if let Ok((reading, key)) = &result {
+                let node = &mut upflow.nodes[id];
+                node.reading = reading.clone();
+                if node.from.is_none() {
+                    node.from = match reading {
+                        Reading::Value { value: Value::Sym(_), from } => *from,
+                        Reading::Undefined { from } => Some(*from),
+                        _ => None,
+                    };
+                }
+                if self.memo.contains_key(key) {
+                    upflow.memo.entry(key.clone()).or_insert(id);
+                }
+                if node.kind == DependencyKind::Argument
+                    && upflow.captures.last().is_some_and(|capture| capture.depth == upflow.stack.len())
+                {
+                    upflow.captures.last_mut().expect("argument capture").dependencies.push(id);
+                } else if let Some(parent) = upflow.stack.last().copied() {
+                    upflow.nodes[parent].dependencies.push(id);
+                } else {
+                    upflow.roots.push(id);
+                }
+            }
+        }
+        result
+    }
+
+    fn read_inst_inner(&mut self, span: Span, inst: &Rc<Inst>, c: Coord, clip: Clip, f: &Frame) -> R<(Reading, String)> {
         let st = &self.prog.streams[inst.stream];
         let same = f.inst.as_ref().is_some_and(|cur| cur.key == inst.key) && coord_key(&c) == coord_key(&f.c) && c.is_ok();
         let upto = if same { f.entry } else { st.entries.len() };
@@ -936,15 +1314,18 @@ impl<'p> Reader<'p> {
     }
 
     fn read_stream(&mut self, inst: &Rc<Inst>, c: &Coord, upto: usize, clip: Clip) -> R<(Reading, String)> {
-        let mut key = format!("{}@{}#{}", inst.key, coord_key(c), upto);
-        if self.needs_clip[inst.stream] {
-            let mut node = clip.clone();
-            while let Some(n) = node {
-                key.push_str(&format!("|{}..{}", n.lo.key(), n.hi.key()));
-                node = n.parent.clone();
-            }
-        }
+        let key = format!("{}@{}#{}", inst.key, coord_key(c), upto);
         if let Some(r) = self.memo.get(&key) {
+            if let Some(execution) = &mut self.execution
+                && let Some(current) = execution.current {
+                    execution.calls[current].cached = true;
+                }
+            if let Some(upflow) = &mut self.upflow {
+                let cached = upflow.memo.get(&key).copied();
+                if let (Some(current), Some(cached)) = (upflow.stack.last().copied(), cached) {
+                    upflow.nodes[current].cached_from = Some(cached);
+                }
+            }
             return Ok((r.clone(), key));
         }
         let st = &self.prog.streams[inst.stream];
@@ -978,8 +1359,29 @@ impl<'p> Reader<'p> {
                 Cov::Yes(eclip) => match entry.block() {
                     Some(body) => layers.push(Layer::Block { idx: i, body, clip: eclip, span: entry.span }),
                     None if layers.is_empty() => {
+                        if let Some(upflow) = &mut self.upflow
+                            && let Some(node) = upflow.stack.last().copied() {
+                                upflow.nodes[node].from = Some(entry.span);
+                            }
+                        if let (Some(execution), CScope::Range { span, .. }, Some(scope)) =
+                            (&mut self.execution, &entry.scope, &eclip)
+                            && let Some(current) = execution.current {
+                                execution.calls[current].scope = Some(ExecutionScope {
+                                    span: *span,
+                                    lo: scope.lo.clone(),
+                                    hi: scope.hi.clone(),
+                                });
+                            }
                         let frame = Frame { inst: Some(inst.clone()), c: c.clone(), entry: i, clip: eclip };
-                        let r = self.eval(&entry.value, &frame)?;
+                        let (r, direct_key) = self.run(Next::Eval(&entry.value), &frame, Vec::new())?;
+                        if let (Some(execution), Some(key)) = (&mut self.execution, direct_key)
+                            && let Some(current) = execution.current {
+                                // Argument reads precede the direct call in the same frame.
+                                let direct = execution.calls[current].last_child.filter(|&child|
+                                    execution.calls[child].key.as_deref() == Some(&key)
+                                );
+                                execution.calls[current].direct_result = direct;
+                            }
                         return Ok(stamp(r, entry.span));
                     }
                     None => break,
@@ -1049,15 +1451,27 @@ impl<'p> Reader<'p> {
                         match ch {
                             Entry::Keyed { value, span, .. } => {
                                 let r = self.eval(value, &frame)?;
-                                return Ok(Some(stamp(r, *span)));
+                                let r = stamp(r, *span);
+                                if let Some(observation) = &mut self.observation
+                                    && matches!(observation.target, Observe::Child(target) if target == *span) {
+                                        observation.record(&r);
+                                    }
+                                return Ok(Some(r));
                             }
                             Entry::Call { name, args, span } => {
+                                let start = self.upflow.as_ref().map(|upflow| upflow.nodes.len());
                                 let (r, key) = self.call(*span, &name.name, name.span, args, &frame)?;
                                 let own_gap = matches!((&r, &key), (Reading::Gap { key: g, .. }, Some(k)) if g == k);
                                 if own_gap {
+                                    self.mark_upflow_fallback(start, *span, k);
                                     continue;
                                 }
-                                return Ok(Some(stamp(r, *span)));
+                                let r = stamp(r, *span);
+                                if let Some(observation) = &mut self.observation
+                                    && matches!(observation.target, Observe::Child(target) if target == *span) {
+                                        observation.record(&r);
+                                    }
+                                return Ok(Some(r));
                             }
                             Entry::Scoped { .. } => continue,
                         }
@@ -1070,49 +1484,69 @@ impl<'p> Reader<'p> {
 
     fn covers(&mut self, inst: &Rc<Inst>, i: usize, c: &Coord, clip: &Clip) -> R<Cov> {
         let st = &self.prog.streams[inst.stream];
-        let (lo, hi) = match &st.entries[i].scope {
-            CScope::Catcher { .. } => return Ok(if c.is_err() { Cov::Yes(clip.clone()) } else { Cov::No }),
-            CScope::Range { lo, hi, .. } => (lo, hi),
-        };
-        let Ok(cv) = c else { return Ok(Cov::No) };
-        let frame = Frame { inst: Some(inst.clone()), c: c.clone(), entry: i, clip: clip.clone() };
-        let mut unknown = None;
-        let lo_p = match self.bound(lo, &frame)? {
-            Ok(Some(p)) => {
-                if self.cmp(cv, &p)? == Ordering::Less {
-                    return Ok(Cov::No);
-                }
-                Some(p)
-            }
-            Ok(None) => {
-                unknown = Some(Reading::Unknown { endpoint: lo.span });
-                None
-            }
-            Err(r) => return Ok(Cov::Maybe(r)),
-        };
-        let hi_p = match self.bound(hi, &frame)? {
-            Ok(Some(p)) => {
-                if self.cmp(cv, &p)? == Ordering::Greater {
-                    return Ok(Cov::No);
-                }
-                Some(p)
-            }
-            Ok(None) => {
-                unknown.get_or_insert(Reading::Unknown { endpoint: hi.span });
-                None
-            }
-            Err(r) => return Ok(Cov::Maybe(r)),
-        };
-        if let Some(r) = unknown {
-            return Ok(Cov::Maybe(r));
+        if let Some(upflow) = &mut self.upflow {
+            upflow.coverage.push(CoverageContext { entry: st.entries[i].span, depth: upflow.stack.len(), dependencies: Vec::new() });
         }
-        let node = ClipNode { lo: lo_p.unwrap(), hi: hi_p.unwrap(), parent: clip.clone() };
-        Ok(Cov::Yes(Some(Rc::new(node))))
+        let result = (|| {
+            let (lo, hi) = match &st.entries[i].scope {
+                CScope::Catcher { .. } => return Ok(if c.is_err() { Cov::Yes(clip.clone()) } else { Cov::No }),
+                CScope::Range { lo, hi, .. } => (lo, hi),
+            };
+            let Ok(cv) = c else { return Ok(Cov::No) };
+            let frame = Frame { inst: Some(inst.clone()), c: c.clone(), entry: i, clip: clip.clone() };
+            let mut unknown = None;
+            let lo_p = match self.bound(lo, &frame)? {
+                Ok(Some(p)) => {
+                    if self.cmp(cv, &p)? == Ordering::Less {
+                        return Ok(Cov::No);
+                    }
+                    Some(p)
+                }
+                Ok(None) => {
+                    unknown = Some(Reading::Unknown { endpoint: lo.span });
+                    None
+                }
+                Err(r) => return Ok(Cov::Maybe(r)),
+            };
+            let hi_p = match self.bound(hi, &frame)? {
+                Ok(Some(p)) => {
+                    if self.cmp(cv, &p)? == Ordering::Greater {
+                        return Ok(Cov::No);
+                    }
+                    Some(p)
+                }
+                Ok(None) => {
+                    unknown.get_or_insert(Reading::Unknown { endpoint: hi.span });
+                    None
+                }
+                Err(r) => return Ok(Cov::Maybe(r)),
+            };
+            if let Some(r) = unknown {
+                return Ok(Cov::Maybe(r));
+            }
+            let node = ClipNode { lo: lo_p.unwrap(), hi: hi_p.unwrap() };
+            Ok(Cov::Yes(Some(Rc::new(node))))
+        })();
+        if let Some(upflow) = &mut self.upflow {
+            let context = upflow.coverage.pop().expect("every coverage check has a context");
+            let outcome = match &result {
+                Ok(Cov::Yes(_)) => CoverageOutcome::Covers,
+                Ok(Cov::No) => CoverageOutcome::DoesNotCover,
+                Ok(Cov::Maybe(_)) | Err(_) => CoverageOutcome::Indeterminate,
+            };
+            for id in context.dependencies {
+                upflow.nodes[id].coverage = Some(CoverageCheck { entry: context.entry, outcome });
+            }
+        }
+        result
     }
 
     /// A scope end: `Ok(Some)` a number, `Ok(None)` no value, `Err` an error that wins.
     fn bound(&mut self, e: &Expr, f: &Frame) -> R<Result<Option<Poly>, Reading>> {
-        Ok(match self.eval(e, f)? {
+        self.bound_depth += 1;
+        let reading = self.eval(e, f);
+        self.bound_depth -= 1;
+        Ok(match reading? {
             Reading::Value { value: Value::Sym(p), .. } => Ok(Some(p)),
             Reading::Value { .. } => Err(Reading::error(e.span, "a scope end must be a number", "a block")),
             r if r.is_no_value() => Ok(None),

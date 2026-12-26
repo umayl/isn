@@ -32,10 +32,26 @@ probe(n) {
     [⇒] : above_one(orbit(0ₜ, n)ₜ),
 }
 
-// steps read at nₜ: the number of steps from n to 1. It finishes exactly
-// when the orbit from n reaches 1; otherwise it runs until the host's budget
-// runs out and ends unfinished.
+zero() {
+    [⇒] : 0,
+    [0ₜ] : 1,
+}
+
+// At each nonnegative whole coordinate, recover that integer by advancing
+// an anchor and a value together.
+ticks(xₜ, n) {
+    [xₜ ⇒] : n,
+    [xₜ + 1ₜ ⇒] : ticks(xₜ + 1ₜ, n + 1),
+}
+
+// x is the fixed read coordinate. The point covers it only when n is 1.
+count_steps(xₜ, n) {
+    [⇒] : count_steps(xₜ, collatz(n)) + 1,
+    [xₜ + (1 - zero((n - 1)ₜ))ₜ] : 0,
+}
+
+// steps read at a nonnegative whole nₜ: steps from n to 1. The search ends
+// unfinished if it cannot reach 1 within the host's budget.
 steps() {
-    [⇒] : steps(collatz(t)ₜ) + 1,
-    [1ₜ] : 0,
+    [0ₜ ⇒] : count_steps(ticks(0ₜ, 0)ₜ, ticks(0ₜ, 0)),
 }

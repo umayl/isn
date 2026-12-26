@@ -1,4 +1,4 @@
-//! ROADMAP I.H, harder demonstrations: README VIII.I's two counters run on a machine that halts
+//! ROADMAP I.H, harder demonstrations: two counters run on a machine that halts
 //! and on one that does not, a Collatz probe, and NASA FRET's finite-state-machine case study.
 //!
 //! These tests use only `isn::api`, and assert only readings and outcomes the README specifies.
@@ -45,10 +45,22 @@ fn gap(reading: &Reading, stream: &str) -> bool {
 /// The `isn` block of README VIII.I, which each two-counter example must contain verbatim.
 fn readme_two_counters() -> String {
     let readme = include_str!("../README.md").replace('\r', "");
-    let section = &readme[readme.find("### VIII.I. Two counters").expect("README has VIII.I")..];
+    let section = &readme[readme.find("### VIII.I. Two counters")
+        .expect("README is missing ### VIII.I. Two counters and its shared ISN block")..];
     let open = section.find("```isn\n").expect("VIII.I has an isn block") + "```isn\n".len();
     let close = open + section[open..].find("```").expect("the block closes");
     section[open..close].to_string()
+}
+
+#[test]
+fn two_counters_readme_example_is_verbatim() {
+    let block = readme_two_counters();
+    for source in [
+        include_str!("../examples/two_counters_halts.isn"),
+        include_str!("../examples/two_counters_runs.isn"),
+    ] {
+        assert!(source.replace('\r', "").contains(&block), "not README VIII.I verbatim");
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -60,8 +72,8 @@ enum Ins {
     Halt,
 }
 
-/// The machine's instruction and counters after each of `steps` steps, as README VIII.I
-/// defines them; instructions are numbered from 1, and HALT holds the machine where it is.
+/// The machine's instruction and counters after each of `steps` steps; instructions are
+/// numbered from 1, and HALT holds the machine where it is.
 fn simulate(program: &[Ins], steps: usize) -> Vec<(usize, [u64; 2])> {
     let mut state = (1, [0, 0]);
     let mut trace = vec![state];
@@ -122,9 +134,41 @@ fn check_machine(model: &Model, program: &[Ins], coordinates: &[(Coordinate, usi
     }
 }
 
+#[test]
+fn two_counters_shifted_anchors_and_ordinary_t() {
+    for (source, program) in [
+        (include_str!("../examples/two_counters_halts.isn"), &HALTS[..]),
+        (include_str!("../examples/two_counters_runs.isn"), &RUNS[..]),
+    ] {
+        let model = compile(&format!("{source}\nt: 97\n"));
+        let coordinates = [(whole(0), 0), (whole(4), 4), (whole(10), 10)];
+        check_machine(&model, program, &coordinates, None);
+        if program.len() == HALTS.len() {
+            let reading = query(&model, "halt_step").read(&whole(0), Some(HALT_SEARCH_BUDGET));
+            assert_eq!(key(&reading), Some("10"), "bound t: {reading:?}");
+        }
+
+        // An anchor one step later is one step behind, and vice versa,
+        // including between whole coordinates.
+        let sim = simulate(program, 6);
+        for (coordinate, behind, ahead) in [
+            (whole(4), 3, 5),
+            (Coordinate::ratio(9, 2).unwrap(), 3, 5),
+        ] {
+            for (stream, index) in [("state_q", 0), ("state_a", 1), ("state_b", 2)] {
+                for (anchor, step) in [("1", behind), ("-1", ahead)] {
+                    let (q, [a, b]) = sim[step];
+                    let expected = [q as u64, a, b][index].to_string();
+                    let reading = query(&model, &format!("{stream}({anchor}ₜ)")).read(&coordinate, None);
+                    assert_eq!(key(&reading), Some(expected.as_str()), "{stream}({anchor}ₜ): {reading:?}");
+                }
+            }
+        }
+    }
+}
+
 /// The budget for `halt_step`, a test argument, and the same for both machines. It must let the
-/// halting machine's search reach step 10, which the test asserts; when this was written that
-/// search needed 178 stream reads from step 0, so this budget leaves a margin of over 50 times.
+/// halting machine's search reach step 10, which the test asserts.
 /// On the machine that runs, the same budget ends the search unfinished. That is not a claim
 /// about the machine: any budget ends that search unfinished, and no budget proves that a
 /// machine runs forever. The value is otherwise chosen for cost (about a second per read in a
@@ -134,7 +178,6 @@ const HALT_SEARCH_BUDGET: u64 = 10_000;
 #[test]
 fn two_counters_halting_machine() {
     let source = include_str!("../examples/two_counters_halts.isn");
-    assert!(source.replace('\r', "").contains(&readme_two_counters()), "not README VIII.I verbatim");
     let model = compile(source);
 
     // The machine halts at step 10, holding A = 0 and B = 3.
@@ -151,8 +194,17 @@ fn two_counters_halting_machine() {
     assert_eq!(at10, Reading::Gap { stream: "gap_at_h".into(), at: "6".into() });
 
     let halt_step = query(&model, "halt_step");
-    assert_eq!(key(&halt_step.read(&whole(0), Some(HALT_SEARCH_BUDGET))), Some("10"));
-    assert_eq!(key(&halt_step.read(&whole(12), Some(HALT_SEARCH_BUDGET))), Some("12"));
+    for start in [0, 1, 9, 10, 11, 12] {
+        let expected = start.max(10).to_string();
+        let reading = halt_step.read(&whole(start), Some(HALT_SEARCH_BUDGET));
+        assert_eq!(key(&reading), Some(expected.as_str()), "halt_step at {start}: {reading:?}");
+    }
+    for (start, expected) in [(19, "21/2"), (21, "21/2")] {
+        let coordinate = Coordinate::ratio(start, 2).unwrap();
+        let reading = query(&model, &format!("halt_step_from(({start}/2)ₜ)"))
+            .read(&coordinate, Some(HALT_SEARCH_BUDGET));
+        assert_eq!(key(&reading), Some(expected), "halt_step_from at {start}/2: {reading:?}");
+    }
 }
 
 /// The horizon for the machine that runs, a test argument: q, the counters and probe are read
@@ -167,7 +219,6 @@ const RUNS_HORIZON: u64 = 100;
 #[test]
 fn two_counters_machine_that_runs() {
     let source = include_str!("../examples/two_counters_runs.isn");
-    assert!(source.replace('\r', "").contains(&readme_two_counters()), "not README VIII.I verbatim");
     let model = compile(source);
 
     // After 4k steps the machine is at instruction 1 with A = B = k.
@@ -185,6 +236,9 @@ fn two_counters_machine_that_runs() {
     let reading = query(&model, "halt_step").read(&whole(0), Some(HALT_SEARCH_BUDGET));
     assert!(matches!(reading, Reading::Unfinished { .. }), "{reading:?}");
     eprintln!("two counters, runs: halt_step at 0 with budget {HALT_SEARCH_BUDGET}: {reading:?} in {:.2?}", start.elapsed());
+    let reading = query(&model, "halt_step_from((1/2)ₜ)")
+        .read(&Coordinate::ratio(1, 2).unwrap(), Some(HALT_SEARCH_BUDGET));
+    assert!(matches!(reading, Reading::Unfinished { .. }), "{reading:?}");
 
     let response = respond(&Request {
         source: source.into(),
@@ -192,6 +246,7 @@ fn two_counters_machine_that_runs() {
         at: Some("0".into()),
         budget: Some(HALT_SEARCH_BUDGET),
         outline: false,
+        ..Request::default()
     });
     let display = response.display.unwrap_or_default();
     assert!(display.starts_with("unfinished after "), "{display}");
@@ -206,7 +261,7 @@ fn two_counters_machine_that_runs() {
 fn collatz_steps(mut n: u64) -> Option<(u64, u64)> {
     let (mut steps, mut peak) = (0, n);
     while n != 1 {
-        n = if n % 2 == 0 { n / 2 } else { n.checked_mul(3)?.checked_add(1)? };
+        n = if n.is_multiple_of(2) { n / 2 } else { n.checked_mul(3)?.checked_add(1)? };
         steps += 1;
         peak = peak.max(n);
     }
@@ -792,9 +847,9 @@ fn isn_monitor(name: &str) -> (String, String, Option<usize>) {
 /// The number of states of a timing pattern of examples/fret_fsm.isn, seen as a machine that
 /// reads the condition at each tick and gives the monitor's reading there. It is read off the
 /// ISN text, not measured: each pattern reads the condition only at the tick and before it, and
-/// - `always(r)` reads `not(r(t))` from 0 on, so it depends on the tick's condition alone:
+/// - `always(r)` reads `not(r)` from 0 on, so it depends on the tick's condition alone:
 ///   1 state;
-/// - `for_ticks(r, nₜ)` reads `not(r(t))` at ticks 0 to n and 0 after, so it depends on the
+/// - `for_ticks(r, nₜ)` reads `not(r)` at ticks 0 to n and 0 after, so it depends on the
 ///   tick's condition and on which of 0, 1, ..., n, or later, the tick is: n + 2 states;
 /// - `within_ticks(r, nₜ)` reads 0 before n, and from n on reads 1 exactly when r has read 0 at
 ///   every tick so far, so it depends on whether r has read 1 yet (1 state once it has) and,

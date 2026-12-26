@@ -129,8 +129,15 @@ impl<'a> Lexer<'a> {
     }
 
     fn run(mut self) -> (Vec<Token>, Vec<Diagnostic>) {
+        let mut quoted = false;
+        let mut escaped = false;
         while let Some(c) = self.peek() {
             let start = self.pos;
+            let in_quoted = quoted;
+            if c == '"' && !escaped {
+                quoted = !quoted;
+            }
+            escaped = quoted && c == '\\' && !escaped;
             match c {
                 '\n' => {
                     self.nl = true;
@@ -173,7 +180,7 @@ impl<'a> Lexer<'a> {
                         '/' => Tok::Slash,
                         '^' => Tok::Caret,
                         _ => {
-                            self.unknown(c, start);
+                            self.unknown(c, start, in_quoted);
                             continue;
                         }
                     };
@@ -186,14 +193,20 @@ impl<'a> Lexer<'a> {
         (self.toks, self.diags)
     }
 
-    fn unknown(&mut self, c: char, start: usize) {
+    fn unknown(&mut self, c: char, start: usize, in_quoted: bool) {
         let span = Span::new(start, self.pos);
         let mut d = Diagnostic::error("unknown-character", format!("`{c}` is not part of the language"))
             .primary(span, "unexpected character");
         d = match c {
             '½' | '¼' | '¾' | '⅓' | '⅔' => d.help("fractions belong to the notation: write a division such as `1/2`"),
-            '×' | '⋅' => d.help("write `*`"),
-            '÷' => d.help("write `/`"),
+            '×' | '⋅' => {
+                let d = d.help("write `*`");
+                if in_quoted { d } else { d.fix(span, "*") }
+            }
+            '÷' => {
+                let d = d.help("write `/`");
+                if in_quoted { d } else { d.fix(span, "/") }
+            }
             '<' | '>' | '=' | '≤' | '≥' | '≠' => d
                 .note("ISN has no comparison operators: a comparison is a scope read at a value")
                 .help("see README section V.A"),

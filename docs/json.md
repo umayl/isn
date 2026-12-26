@@ -52,6 +52,58 @@ The reading is `2`, supplied by the entry on line 2. Nothing else is needed to d
 | `at` | string | The coordinate to read at. It is itself a value, such as `3`, `3/2` or `period * 2`, and must read as a number. Needs `query`. |
 | `budget` | integer | The most steps the coordinate and the read may each take. A read that needs more is `unfinished`. Without it, reads are unlimited. |
 | `outline` | boolean | Also return the streams, their inputs and their entries. Defaults to `false`. |
+| `semantic_tokens` | boolean | Also return semantic tokens for the source. Defaults to `false`. |
+| `hover` | object | Opt in to a coordinate-dependent editor reading and winning declaration, described below. |
+| `definition` | object | Opt in to static lexical name-definition navigation, described below. |
+| `execution` | boolean | Also record stream calls in one unconditional execution of `query` at `at`. Defaults to `false`. |
+
+`hover` has required `line` and `character` fields (zero-based UTF-16 source position, as in LSP)
+and `at` (a coordinate expression). Its optional `query` supplies the **enclosing** stream
+instance, for example `light(0_t, 3)`, not the name of a stream called inside it. The query must
+be that stream's name or a call of it. Without a query, a parameterless enclosing stream is read
+at the selected coordinate; a stream with inputs needs an explicit query.
+
+On a declaration name, hover reads the stream. On a name use, call, input or keyed child, the
+reader observes that occurrence while evaluating the enclosing instance, preserving its actual
+inputs, scope, coordinate and provenance. An occurrence that is not evaluated, has conflicting
+observations, or cannot be represented as a reading returns no hover. In particular a stream
+passed as an input is not itself a value to hover, although a call through it can be read.
+An invalid source, invalid position, or mismatched query also returns no hover. Invalid coordinate
+or query text adds diagnostics with the usual `at` or `query` provenance. The request's `budget`
+applies independently to evaluating `at` and to the one enclosing read; if that read exhausts the
+budget, its hover is `unfinished`.
+
+`definition` takes only `line` and `character` in the same position format. It resolves a
+declaration or use to its lexical source name, respecting input shadowing. Free names and reserved
+names have no lexical definition. A keyed child identifies its own declaration; its key is not a
+lexical binding. This is separate from the coordinate-dependent winner below.
+
+`execution` runs a separate read with the same coordinate and budget, so requesting it costs an
+additional read and does not change `reading`. A complete record lists actual stream calls in
+execution order. Each call names its caller by the zero-based `parent` index, or `null` at the
+root, and includes its call span, stream, evaluated arguments, coordinate and resulting reading.
+`coverage` marks calls made while evaluating a scope bound; `cached` marks a result reused from
+the reader's memo, for which children were not executed again. Arguments name their parameter and
+include its declaration span, whether it is an anchor, the argument's source span, and either
+its reading or the stream passed to it. A coordinate has `kind: "value"` and a value, or
+`kind: "no_value"` and its non-value reading. `scope` gives the evaluated bounds and source
+span of a single winning plain entry, before intersection with enclosing scopes. It is
+`null` when no such scope was recorded, including for cached calls and merged blocks. These are
+execution events, **not** a proof
+that every call contributes to the final value. In particular, scope checks and argument
+evaluation can perform reads that are not value dependencies.
+When the reader establishes that a winning plain entry directly returned a child call's result,
+`direct_result` gives that child's index. It is `null` when that relationship is not established,
+including arithmetic, merged blocks and cached calls; it does not claim that no dependency exists.
+
+The execution result has `kind: "complete"` and `calls`, or `kind: "conditional"` when evaluation
+splits on a free input, `kind: "depends"` with `names` when it cannot split, or
+`kind: "unfinished"` with `steps` when its budget runs out. The latter three do not return a
+partial call list. An unavailable or invalid query or coordinate gives `execution: null`.
+
+Editor positions and source spans recognize LF, CRLF and standalone CR as line breaks. This does
+not change the parser's layout rules: a standalone CR is still whitespace, not a binding
+separator, and does not terminate a line comment.
 
 Text is UTF-8, in either spelling: `0_t => 10_t` and `0ₜ ⇒ 10ₜ` are the same program. The command line ignores a leading byte-order mark. A field the reader does not know is refused rather than skipped, so a misspelt `budjet` cannot silently mean *unlimited* ([VIII](#viii-exit-codes-and-versions)).
 
@@ -100,10 +152,22 @@ A source with an error still answers its query, because the program is built fro
 | `isn_json` | integer | The version of this shape ([VIII](#viii-exit-codes-and-versions)). |
 | `diagnostics` | array | The source's diagnostics, then the query's, then the coordinate's ([VII](#vii-diagnostics)). |
 | `outline` | object | Present only when the request asks for it. |
+| `semantic_tokens` | array | Present only when requested; source-ordered semantic tokens, described below. |
 | `reading` | object or `null` | The outcome of the read ([V](#v-readings)). `null` when nothing was asked, or when the query or coordinate could not be read. |
 | `display` | string or `null` | The reading written as the README writes readings. It is for people: compare `key`s and compute with `float`s instead of parsing it. |
+| `hover` | object or `null` | Omitted unless requested. Contains `range`, `reading`, `display`, and `definition`. |
+| `definition` | span or `null` | Omitted unless requested. The static lexical definition. |
+| `execution` | object or `null` | Omitted unless requested. An execution record or its explicit unavailable state, described above. |
 
-The outline lists the streams after shorthands are rewritten: the span of each stream and of its name, its inputs, and every entry with its scope. An editor needs nothing else for folding, symbols and a timeline. A request with only `source` and `outline` reads nothing:
+The hover `range` and `definition` are ordinary source spans. The latter is the winning entry,
+not the lexical definition of the name, and is `null` when no unique source entry is established:
+for example for a free name, gap, unknown coverage, error, unfinished read, conditional cases
+with different winners, or merged block. Cases sharing one winner can navigate to it.
+`undefined` is a declaration and can have a winner. Hover preserves separate
+conditional cases when equal values came from different entries; the ordinary reading remains
+unchanged. A client must choose and communicate the coordinate: this is not static go-to-definition.
+
+The outline lists the streams after shorthands are rewritten: the span of each stream and of its name, its inputs, every entry with its scope, and every block key. `block_keys` contains each key occurrence in source order, with the key text, its source span, and the span of its containing entry. It includes keyed entries and call-shorthand entries, including keys nested in values and keys belonging to entries that never win. These are static source entries; they are not filtered by a reading. An editor needs nothing else for folding, symbols and a timeline. A request with only `source` and `outline` reads nothing:
 
 ```json
 {
@@ -143,7 +207,8 @@ The outline lists the streams after shorthands are rewritten: the span of each s
             "span": {"in": "source", "start": 61, "end": 82, "line": 3, "col": 5, "end_line": 3, "end_col": 20},
             "scope": {"in": "source", "start": 61, "end": 78, "line": 3, "col": 5, "end_line": 3, "end_col": 16}
           }
-        ]
+        ],
+        "block_keys": []
       }
     ]
   },
@@ -153,6 +218,120 @@ The outline lists the streams after shorthands are rewritten: the span of each s
 ```
 
 An input written with `_t` is an anchor (`"anchor": true`); any other input takes a value.
+
+For example, `hidden` is still listed even though its enclosing entry is covered by the later
+plain entry:
+
+```json
+{"source":"s() { [0_t]: { hidden: 1 }, [0_t]: 2 }\n","outline":true}
+```
+
+```json
+{
+  "isn_json": 0,
+  "diagnostics": [],
+  "outline": {
+    "streams": [
+      {
+        "name": "s",
+        "span": {"in":"source","start":0,"end":38,"line":1,"col":1,"end_line":1,"end_col":39},
+        "name_span": {"in":"source","start":0,"end":1,"line":1,"col":1,"end_line":1,"end_col":2},
+        "params": [],
+        "entries": [
+          {
+            "span": {"in":"source","start":6,"end":26,"line":1,"col":7,"end_line":1,"end_col":27},
+            "scope": {"in":"source","start":6,"end":11,"line":1,"col":7,"end_line":1,"end_col":12}
+          },
+          {
+            "span": {"in":"source","start":28,"end":36,"line":1,"col":29,"end_line":1,"end_col":37},
+            "scope": {"in":"source","start":28,"end":33,"line":1,"col":29,"end_line":1,"end_col":34}
+          }
+        ],
+        "block_keys": [
+          {
+            "key": "hidden",
+            "span": {"in":"source","start":15,"end":21,"line":1,"col":16,"end_line":1,"end_col":22},
+            "entry_span": {"in":"source","start":15,"end":24,"line":1,"col":16,"end_line":1,"end_col":25}
+          }
+        ]
+      }
+    ]
+  },
+  "reading": null,
+  "display": null
+}
+```
+
+### Semantic tokens
+
+```json
+{"source":"f(a_t) { [=>]: a + x }\n","semantic_tokens":true}
+```
+
+```json
+{
+  "isn_json": 0,
+  "diagnostics": [],
+  "semantic_tokens": [
+    {"kind":"stream","modifiers":["declaration"],"span":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}},
+    {"kind":"anchor","modifiers":["declaration"],"span":{"start":{"line":0,"character":2},"end":{"line":0,"character":3}}},
+    {"kind":"anchor","modifiers":[],"span":{"start":{"line":0,"character":15},"end":{"line":0,"character":16}}},
+    {"kind":"freeName","modifiers":[],"span":{"start":{"line":0,"character":19},"end":{"line":0,"character":20}}}
+  ],
+  "reading": null,
+  "display": null
+}
+```
+
+Each span has zero-based `line` and UTF-16 `character` positions and an exclusive end; unlike
+the other spans in this API, it has no byte offsets. Tokens are non-overlapping and ordered by
+source position. The stable kind legend is, in order: `stream`, `anchor`, `valueInput`, `freeName`,
+`blockKey`, `undefined`, `native`, `builtin`, `number`, `operator`, `keyword`. The modifier legend is `declaration`,
+`shadowedNative`, `neverWins`, `blockKey`, in that order. No name is currently `builtin`; the kind stays in the legend so token indices stay stable.
+An unbound native is `native` at a one-argument call; a bare or differently called unbound name
+is a `freeName`. A use resolving to an input or stream named like a native retains that kind and
+has `shadowedNative`. An explicit key has kind `blockKey`; a call-shorthand entry retains its
+resolved kind and has the `blockKey` modifier.
+
+Tokens come from the recovered parse and the reader's name resolution. Duplicate definition bodies
+are omitted because the reader does not lower them; a non-name call target has no resolved
+callee token because the reader rejects it. `neverWins` is attached only to entries proven
+unreachable by `check::never_winning_entries`; each proof's `covered_by()` returns its later
+covering entries. The checker uses a shared interval tree and materializes witnesses only on
+request. It currently proves whole entries covered by later plain entries, using inclusive,
+constant exact-number or infinity endpoints evaluated by the reader, or two catchers. It excludes
+streams that might call another stream or an input (including self-reads, which can see earlier
+entries). It does not prove per-key coverage, symbolic or approximate bounds, or
+cases involving possible calls; overlap alone is not proof. It skips source with parse errors.
+For a proven entry, semantic names
+and lexer tokens get the modifier; whitespace and comments do not.
+Positions recognize CR, LF and CRLF as line endings; the parser currently treats a standalone CR
+as whitespace rather than a line break.
+
+For example, the second point covers the first, so the first entry's tokens are marked `neverWins`:
+
+```json
+{"source":"s(){[0_t]:aa,[0_t]:bb}","semantic_tokens":true}
+```
+
+```json
+{
+  "isn_json":0,
+  "diagnostics":[],
+  "semantic_tokens":[
+    {"kind":"stream","modifiers":["declaration"],"span":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}},
+    {"kind":"operator","modifiers":["neverWins"],"span":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}}},
+    {"kind":"number","modifiers":["neverWins"],"span":{"start":{"line":0,"character":5},"end":{"line":0,"character":6}}},
+    {"kind":"operator","modifiers":["neverWins"],"span":{"start":{"line":0,"character":6},"end":{"line":0,"character":8}}},
+    {"kind":"operator","modifiers":["neverWins"],"span":{"start":{"line":0,"character":8},"end":{"line":0,"character":9}}},
+    {"kind":"operator","modifiers":["neverWins"],"span":{"start":{"line":0,"character":9},"end":{"line":0,"character":10}}},
+    {"kind":"freeName","modifiers":["neverWins"],"span":{"start":{"line":0,"character":10},"end":{"line":0,"character":12}}},
+    {"kind":"freeName","modifiers":[],"span":{"start":{"line":0,"character":19},"end":{"line":0,"character":21}}}
+  ],
+  "reading":null,
+  "display":null
+}
+```
 
 ## IV. Spans
 
@@ -315,7 +494,7 @@ A reading has a `kind`: one of the six outcomes of README VII.D, or one of two r
 **Error.** Division by zero at 2. The span is the expression that failed:
 
 ```json
-{"source": "rate() {\n    [0ₜ ⇒] : 1/(t - 2),\n}\n", "query": "rate", "at": "2"}
+{"source": "rate(value) {\n    [0_t =>] : 1/(value - 2),\n}\n", "query": "rate(2)", "at": "2"}
 ```
 
 ```json
@@ -324,12 +503,12 @@ A reading has a `kind`: one of the six outcomes of README VII.D, or one of two r
   "diagnostics": [],
   "reading": {
     "kind": "error",
-    "message": "`1/(t - 2)` has no meaning",
-    "span": {"in": "source", "start": 26, "end": 35, "line": 2, "col": 14, "end_line": 2, "end_col": 23},
+    "message": "`1/(value - 2)` has no meaning",
+    "span": {"in": "source", "start": 29, "end": 42, "line": 2, "col": 16, "end_line": 2, "end_col": 29},
     "label": "no value",
     "notes": ["note: division by zero"]
   },
-  "display": "error: `1/(t - 2)` has no meaning"
+  "display": "error: `1/(value - 2)` has no meaning"
 }
 ```
 
@@ -458,7 +637,7 @@ Numbers are exact rationals, so `0.1 + 0.2` is `3/10`, not 0.30000000000000004:
 }
 ```
 
-Only the native functions (`exp`, `sin`, `cos`, `sqrt`) are approximate, and they say so:
+Among the native functions, `exp`, `sin`, `cos` and `sqrt` are approximate, and they say so. `floor` returns the exact mathematical floor for exact finite rational inputs (`floor(-1/3)` is `-1`); approximate inputs remain approximate, and either infinity is unchanged. The following `sqrt(2)` response shows the approximate marker:
 
 ```json
 {"source": "", "query": "sqrt(2)", "at": "0"}
@@ -530,6 +709,12 @@ An expression keeps its free names:
 | `message` | One sentence. |
 | `labels` | Spans with text. The `primary` label marks the place to underline; the others give context. |
 | `notes` | `note: …` and `help: …` lines, in order. |
+| `fixes` | Omitted if empty. An array of edits, each with a `span` and `replacement` text. |
+
+Fixes currently replace only invalid source operators `×` and `⋅` with `*`,
+or `÷` with `/`. They are not offered for query or coordinate text, comments,
+or quote-delimited text. Each span uses the ordinary source byte offsets and
+UTF-16 positions above; apply an edit only to the same source revision.
 
 These are the codes the reader reports today:
 
@@ -541,7 +726,7 @@ These are the codes the reader reports today:
 | `ambiguous-division` | a division that can be read two ways, as in `a/2v` |
 | `defined-twice` | a name defined twice |
 | `tagged-definition` | a definition name with a subscript, as in `xₜ: 1` |
-| `reserved-name` | binding `t` or `progress` |
+| `arrow-in-value` | `⇒` outside brackets, as in `[0ₜ ⇒ 2ₜ] : 0.6 ⇒ 1` |
 | `duplicate-input` | a stream with the same input twice |
 | `scoped-entry-in-block` | a scope inside a block value |
 | `coordinate` | a coordinate that does not read as a number |
@@ -582,7 +767,7 @@ A diagnostic in the source:
 A coordinate is read like any value, with every binding of the source in scope:
 
 ```json
-{"source": "period: 4\n", "query": "t", "at": "period * 3/2"}
+{"source": "period: 4\nsample() { [6_t] : 6, }\n", "query": "sample()", "at": "period * 3/2"}
 ```
 
 ```json
@@ -592,7 +777,7 @@ A coordinate is read like any value, with every binding of the source in scope:
   "reading": {
     "kind": "value",
     "value": {"type": "number", "key": "6", "display": "6", "exact": true, "float": 6.0},
-    "from": null
+    "from": {"in": "source", "start": 21, "end": 30, "line": 2, "col": 12, "end_line": 2, "end_col": 21}
   },
   "display": "6"
 }
@@ -659,7 +844,7 @@ $ echo '{"source": "", "budjet": 10}' | isn json
 invalid request: unknown field `budjet`, expected one of `source`, `query`, `at`, `budget`, `outline` at line 1 column 23
 ```
 
-`isn check FILE` prints the same diagnostics in the format of README VII.G. It exits with 0 when there are none, 1 when there are some, and 2 when the file cannot be read.
+`isn check FILE` prints the same diagnostics in the format of README VII.G. It exits with 0 when there are no errors (including warning-only results), 1 when there are errors, and 2 when the file cannot be read.
 
 `isn_json` changes when a field is renamed or removed or changes meaning, and when a new reading `kind` or value `type` appears. New fields and new diagnostic codes can appear without a change, so a host ignores fields it does not know. While it is 0, the shape is still settling.
 

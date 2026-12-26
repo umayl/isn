@@ -1,0 +1,34 @@
+// Arithmetic helpers in ordinary ISN.
+// Include this file in a program to use abs, min, max, clamp, outside, or zero.
+//
+// abs, min, and max keep exact rational inputs exact. clamp and outside compose
+// those helpers. Infinity behavior is limited to cases in which the defining
+// arithmetic expressions do not form an indeterminate sum such as -inf + inf.
+// Reversed clamp bounds (lo > hi) are not given a separate convention here.
+
+abs(x) {
+    [⇒] : (x²)^0.5,
+}
+
+max(a, b) {
+    [⇒] : (a + b + abs(a - b))/2,
+}
+
+min(a, b) {
+    [⇒] : (a + b - abs(a - b))/2,
+}
+
+clamp(x, lo, hi) {
+    [⇒] : min(max(x, lo), hi),
+}
+
+outside(x, lo, hi) {
+    [⇒] : abs(x - clamp(x, lo, hi)),
+}
+
+// Pass d as an anchor to test whether d is the zero coordinate:
+// zero(0ₜ) reads 1 and zero(2ₜ) reads 0.
+zero() {
+    [⇒] : 0,
+    [0ₜ] : 1,
+}

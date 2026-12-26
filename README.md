@@ -13,7 +13,7 @@ Perhaps the divergence is a consequence of the notations themselves. If both fie
 
 What follows is that notation: **ISN** (Interval-Scoped Notation), a declarative notation for hybrid continuous-discrete streams, and a strict language derived from it.
 
-**Status.** This document is the specification, and the reference implementation in Rust reads it. `isn check` reports errors, and `isn json` returns [readings](#g-reading) with their [provenance](#g-provenance) ([XI.A](#xia-the-toolchain)). A program below that a test reads carries a *Tested by* link to that test in [tests/readme.rs](tests/readme.rs), so a tested reading cannot drift from the reader. Warnings, hints, info and the queries of [VII.F](#viif-queries) are specified but not built, and the [roadmap](ROADMAP.md) separates what is specified from what is implemented and tested. Two companion projects build on it: **VISN**, views written in ISN's own syntax, whose vocabulary and scene format are built in [umayl/visn](https://github.com/umayl/visn); and a **workbench** for editing, scrubbing and inspecting both, which is planned ([XI](#xi-ecosystem-and-roadmap)).
+`isn check` reports errors and likely-typo warnings, `isn read` prints readings and available source provenance, and `isn json` returns [readings](#g-reading) with their provenance ([XI.A](#xia-the-toolchain)). Programs below may carry *Tested by* links to [tests/readme.rs](tests/readme.rs). Most warnings, hints, info and the queries of [VII.F](#viif-queries) are specified but not built, and the [roadmap](ROADMAP.md) separates what is specified from what is implemented and tested. Two companion projects build on it: **VISN**, views written in ISN's own syntax, whose vocabulary and scene format are built in [umayl/visn](https://github.com/umayl/visn); and a **workbench** for editing, scrubbing and inspecting both, which is planned ([XI](#xi-ecosystem-and-roadmap)).
 
 ## Contents
 
@@ -21,9 +21,9 @@ What follows is that notation: **ISN** (Interval-Scoped Notation), a declarative
 
 - [**I. A first stream**](#i-a-first-stream): the whole idea, in one example
 - [**II. Primitives**](#ii-primitives): the rules everything else is built from<br><sub>[One axis](#iia-one-axis) · [Streams and scopes](#iib-streams-and-scopes) · [Later wins, per key](#iic-later-wins-per-key) · [Gaps, `undefined` and the terminal sink](#iid-gaps-undefined-and-the-terminal-sink) · [Nesting](#iie-nesting) · [Values](#iif-values)</sub>
-- [**III. Calls, anchors and feedback**](#iii-calls-anchors-and-feedback): streams that read other streams, and themselves<br><sub>[Inputs](#iiia-inputs) · [Reading behind and ahead](#iiib-reading-behind-and-ahead) · [Cycles and running totals](#iiic-cycles-and-running-totals) · [What never finishes](#iiid-what-never-finishes)</sub>
+- [**III. Calls, anchors and feedback**](#iii-calls-anchors-and-feedback): streams that read other streams, and themselves<br><sub>[Inputs](#iiia-inputs) · [Reading behind and ahead](#iiib-reading-behind-and-ahead) · [Cycles](#iiic-cycles) · [What never finishes](#iiid-what-never-finishes)</sub>
 - [**IV. Free names and units**](#iv-free-names-and-units): names bound nowhere stay symbols, and units are such names
-- [**V. Patterns**](#v-patterns): common constructs in ordinary ISN, none of them a feature<br><sub>[Comparisons instead of `if`](#va-comparisons-instead-of-if) · [Arithmetic helpers](#vb-arithmetic-helpers) · [Logic as arithmetic](#vc-logic-as-arithmetic) · [Events](#vd-events) · [Running totals and windows](#ve-running-totals-and-windows) · [Lists and families](#vf-lists-and-families) · [State machines](#vg-state-machines) · [Requirement monitors](#vh-requirement-monitors)</sub>
+- [**V. Patterns**](#v-patterns): common constructs in ordinary ISN, none of them a feature<br><sub>[Comparisons instead of `if`](#va-comparisons-instead-of-if) · [Arithmetic helpers](#vb-arithmetic-helpers) · [Logic as arithmetic](#vc-logic-as-arithmetic) · [Events](#vd-events) · [Running totals](#ve-running-totals) · [Lists and families](#vf-lists-and-families) · [State machines](#vg-state-machines) · [Requirement monitors](#vh-requirement-monitors)</sub>
 - [**VI. Shorthands**](#vi-shorthands): the long form of the first stream, and each step that shortens it
 
 **The language.** The same text in strict ASCII, what a machine does with it, and proofs of the rules it leans on.
@@ -57,7 +57,7 @@ ball(xₜ) {
     },
 }
 ```
-<sub>Tested by [`i_the_ball`](tests/readme.rs#L194-L209) · [`iii_b_reading_behind_and_ahead`](tests/readme.rs#L363-L375) · [`iv_free_names_and_units`](tests/readme.rs#L464-L488) · [`vi_the_long_form_reads_like_the_short_form`](tests/readme.rs#L540-L549)</sub>
+<sub>Tested by [`i_the_ball`](tests/readme.rs#L194-L209) · [`iii_b_reading_behind_and_ahead`](tests/readme.rs#L372-L384) · [`vi_the_long_form_reads_like_the_short_form`](tests/readme.rs#L550-L559)</sub>
 
 Read from `x = 0`, as `ball(0ₜ)`:
 
@@ -93,7 +93,7 @@ gantt
 * **A terminal sink.** `[xₜ + 2ₜ ⇒]` omits its end, so it runs to ∞ₜ. After its last change, the ball stays defined.
 * **Abstract states.** `falling`, `speed`, `stopped` and `empty` are defined nowhere. They are [free names](#g-free-name) ([IV](#iv-free-names-and-units)): readings keep them as symbols until something binds them.
 
-An earlier draft of this document wrote the impact second. The span written after it then won at t = 2, and the impact never showed. The checker is specified to report exactly this case as a warning, a declaration that never wins ([VII.G](#viig-diagnostics)); warnings are not built yet.
+An earlier draft of this document wrote the impact second. The span written after it then won at t = 2, and the impact never showed. The checker is specified to report exactly this case as a warning, a declaration that never wins ([VII.G](#viig-diagnostics)); that warning is not built yet.
 
 <sub>[↑ contents](#contents) · [II. Primitives →](#ii-primitives)</sub>
 
@@ -101,9 +101,9 @@ An earlier draft of this document wrote the impact second. The span written afte
 
 ### II.A. One axis
 
-The subscript *t* marks the axis of progression. It is most naturally read as time, but nothing makes it temporal: it can be distance, temperature, an index or any other trajectory. A subscript states which axis the value on its left lives on: `2ₜ` is a [coordinate](#g-coordinate), `2` is a number. Tagging twice changes nothing, `(fₜ)ₜ = fₜ`, and the checker is specified to flag the second tag ([VII.G](#viig-diagnostics)).
+The subscript *t* marks the axis of progression. It is most naturally read as time, but nothing makes it temporal: it can be distance, temperature, an index or any other trajectory. A subscript states which axis the value on its left lives on: `2ₜ` is a [coordinate](#g-coordinate), `2` is a number. The tag is not restricted to numbers; it may apply broadly to values, including a whole list used as a coordinate. Tagging twice changes nothing, `(fₜ)ₜ = fₜ`, and the checker is specified to flag the second tag ([VII.G](#viig-diagnostics)).
 
-There is one axis. Every other progression is either an [input](#g-input), like `v` in `velocity(xₜ, v)`, or a stream whose output becomes another stream's coordinate ([V.A](#va-comparisons-instead-of-if)). Inside a value, a bare `t` is the coordinate being read.
+There is one axis. Every other progression is either an [input](#g-input), like `v` in `velocity(xₜ, v)`, or a stream whose output becomes another stream's coordinate ([V.A](#va-comparisons-instead-of-if)). A bare `t` follows the ordinary rules for names; it does not implicitly denote the coordinate being read.
 
 ### II.B. Streams and scopes
 
@@ -116,7 +116,7 @@ signal() {
     [3ₜ] : 2,
 }
 ```
-<sub>Tested by [`ii_b_signal`](tests/readme.rs#L212-L215) · [`ii_b_1_streams_are_passive`](tests/readme.rs#L218-L224) · [`xi_a_the_toolchain`](tests/readme.rs#L632-L663)</sub>
+<sub>Tested by [`ii_b_signal`](tests/readme.rs#L212-L215) · [`xi_a_the_toolchain`](tests/readme.rs#L637-L668)</sub>
 
 `signal` reads 0 before 0, 1 from 0 to 5, 2 at exactly 3, and 0 again after 5.
 
@@ -135,21 +135,15 @@ Four rules follow from this shape.
 A stream holds no state and pushes nothing. It produces a value only when it is read at a coordinate, and any stream may read it at any coordinate, ahead as easily as behind:
 
 ```isn
-ahead() {
-    [⇒] : signal(t + 1ₜ),
+ahead(c) {
+    [⇒] : signal((c + 1)ₜ),
 }
 ```
 <sub>Tested by [`ii_b_1_streams_are_passive`](tests/readme.rs#L218-L224)</sub>
 
-| at | `signal` | `ahead` | why |
-| --- | --- | --- | --- |
-| −2 | 0 | 0 | `signal` at −1: the first line |
-| −1 | 0 | 1 | `signal` at 0 |
-| 2 | 1 | 2 | `signal` at 3: the [point](#g-point) |
-| 4 | 1 | 1 | `signal` at 5, the end of its scope |
-| 4.5 | 1 | 0 | `signal` at 5.5: the first line again |
+Read `ahead(c)` at *c*: it shows what `signal` will read one unit later. The position is an ordinary input, written where it is used.
 
-`ahead` did not wait for `signal` to reach 5. Nothing runs between reads, and nothing is stored: a coordinate is a place to read, not a clock that ticks.
+Nothing runs between reads, and nothing is stored: a coordinate is a place to read, not a clock that ticks.
 
 #### II.B.2. Every value has a scope
 
@@ -187,7 +181,18 @@ limit2() {
     [⇒] : 40,
 }
 ```
-<sub>Tested by [`ii_b_3_the_name_value_shorthand`](tests/readme.rs#L233-L246)</sub>
+<sub>Tested by [`ii_b_3_the_name_value_shorthand`](tests/readme.rs#L233-L251)</sub>
+
+A stream with inputs takes the same shorthand. These two are the same stream, and `half(3)` reads 1.5:
+
+```isn
+half(x): x / 2
+
+half2(x) {
+    [⇒] : x / 2,
+}
+```
+<sub>Tested by [`ii_b_3_the_name_value_shorthand`](tests/readme.rs#L233-L251)</sub>
 
 Inside a [block](#g-block) value, the [shorthand](#g-shorthand) reads like a CSS declaration:
 
@@ -202,7 +207,7 @@ door() {
     },
 }
 ```
-<sub>Tested by [`ii_b_3_the_name_value_shorthand`](tests/readme.rs#L233-L246)</sub>
+<sub>Tested by [`ii_b_3_the_name_value_shorthand`](tests/readme.rs#L233-L251)</sub>
 
 | at | `door` |
 | --- | --- |
@@ -221,14 +226,14 @@ error: a definition name takes no subscript
   |
   = help: a value at the point `x` is written `[x_t] : 1`
 ```
-<sub>Tested by [`ii_b_3_the_name_value_shorthand`](tests/readme.rs#L233-L246)</sub>
+<sub>Tested by [`ii_b_3_the_name_value_shorthand`](tests/readme.rs#L233-L251)</sub>
 
 ```isn
 mark(xₜ) {
     [xₜ] : 1,
 }
 ```
-<sub>Tested by [`ii_b_3_the_name_value_shorthand`](tests/readme.rs#L233-L246)</sub>
+<sub>Tested by [`ii_b_3_the_name_value_shorthand`](tests/readme.rs#L233-L251)</sub>
 
 `mark(2ₜ)` reads 1 at 2, and has no value at 1 or at 2.5. [VI](#vi-shorthands) gives every shorthand and the condition under which it means the same as its long form.
 
@@ -245,7 +250,7 @@ xs() {
     [4ₜ] : 5,
 }
 ```
-<sub>Tested by [`ii_b_4_lists`](tests/readme.rs#L249-L258) · [`iii_c_cycles_and_totals`](tests/readme.rs#L388-L398) · [`v_patterns`](tests/readme.rs#L491-L523) · [`vii_g_errors_found_by_a_read`](tests/readme.rs#L596-L605)</sub>
+<sub>Tested by [`ii_b_4_lists`](tests/readme.rs#L254-L263) · [`vii_g_errors_found_by_a_read`](tests/readme.rs#L606-L615)</sub>
 
 `xs` reads 4 at 2. It has no value at 2.5 or at 5: between and beyond its points, no scope covers the coordinate.
 
@@ -256,7 +261,7 @@ nth(list, i) {
     [⇒] : list(iₜ),
 }
 ```
-<sub>Tested by [`ii_b_4_lists`](tests/readme.rs#L249-L258)</sub>
+<sub>Tested by [`ii_b_4_lists`](tests/readme.rs#L254-L263)</sub>
 
 | call | reading | why |
 | --- | --- | --- |
@@ -271,7 +276,7 @@ top() {
     [⇒] : nth(3, 1, 4),
 }
 ```
-<sub>Tested by [`ii_b_4_lists`](tests/readme.rs#L249-L258)</sub>
+<sub>Tested by [`ii_b_4_lists`](tests/readme.rs#L254-L263)</sub>
 
 ```text
 error: `nth` takes 2 inputs, but this call gives 3
@@ -280,7 +285,7 @@ error: `nth` takes 2 inputs, but this call gives 3
 2 |     [⇒] : nth(3, 1, 4),
   |           ^^^^^^^^^^^^ wrong number of inputs
 ```
-<sub>Tested by [`ii_b_4_lists`](tests/readme.rs#L249-L258)</sub>
+<sub>Tested by [`ii_b_4_lists`](tests/readme.rs#L254-L263)</sub>
 
 ### II.C. Later wins, per key
 
@@ -297,9 +302,9 @@ s() {
     },
 }
 ```
-<sub>Tested by [`ii_c_later_wins_per_key`](tests/readme.rs#L261-L268)</sub>
+<sub>Tested by [`ii_c_later_wins_per_key`](tests/readme.rs#L266-L273)</sub>
 
-| *t* | Per key (ISN) | Whole block (rejected) |
+| *t* | Per key (ISN) | Whole block (alternative) |
 | --- | --- | --- |
 | 0.5 | `{ velocity: falling, mass: full }` | `{ velocity: falling, mass: full }` |
 | 1.5 | `{ velocity: speed, mass: full }` | `{ velocity: speed }` |
@@ -310,14 +315,16 @@ Replacing whole blocks would erase `mass` the moment `velocity` changed, and the
 **Top-down at the same coordinate.** A stream may read itself at the coordinate it is defining, but it sees only the entries above the one doing the reading:
 
 ```isn
-boost() {
+boost(c) {
     [⇒] : 2,
-    [0ₜ ⇒ 1ₜ] : boost(t)·10,
+    [0ₜ ⇒ 1ₜ] : boost(c)·10,
 }
 ```
-<sub>Tested by [`ii_c_top_down_at_the_same_coordinate`](tests/readme.rs#L271-L277)</sub>
+<sub>Tested by [`ii_c_top_down_at_the_same_coordinate`](tests/readme.rs#L276-L285)</sub>
 
-`boost` reads 2 outside [0, 1] and 20 on it: line 3 reads `boost(t)` and sees only line 2. Delete line 2, and the same read has nothing to see: it is an error ([III.D.1](#iiid1-same-instant-loops)). Visibility is per stream, not per file. Any stream can call any other, above or below it: `drop` in [III.D](#iiid-what-never-finishes) calls `bounce`, which is defined after it.
+Read `boost(c)` at *c*. From 0 to 1 the self-read sees only `[⇒] : 2`, so `boost` reads 20 there and 2 elsewhere. Without the first entry, the self-read finds nothing above it, and the read is an error.
+
+Visibility is per stream, not per file. Any stream can call any other, above or below it.
 
 ### II.D. Gaps, `undefined` and the terminal sink
 
@@ -329,26 +336,27 @@ Two warnings, specified but not built yet, guard against accidents. Once a strea
 
 ```isn
 sensor() {
-    [⇒] : 20 + 2·t,
+    [⇒] : 24,
     [3ₜ ⇒ 4ₜ] : undefined,
+    [5ₜ ⇒] : 30,
 }
 ```
-<sub>Tested by [`ii_d_undefined_and_the_catcher`](tests/readme.rs#L280-L291)</sub>
 
-`sensor` reads 24 at 2, `undefined` from 3 to 4, and 30 at 5. A gap and `undefined` both mean *no value*, but only `undefined` overrides: a gap cannot hide what an earlier entry declared. Writing `undefined` also tells the checker a gap is deliberate, so the planned gap warning stays quiet.
+A gap and `undefined` both mean *no value*, but only `undefined` overrides: a gap cannot hide what an earlier entry declared. Writing `undefined` also tells the checker a gap is deliberate, so the planned gap warning stays quiet.
 
-**`[undefinedₜ]` catches a missing coordinate.** When a stream is read at a coordinate that itself has no value, the only entry that can answer is `[undefinedₜ]`, the [catcher](#g-catcher), as SQL's `IS NULL` is the only test that catches a null. `[⇒]` covers every number but never catches `undefined`, so a fallback cannot hide a failed input:
+**`[undefinedₜ]` catches a missing coordinate.** When a stream is read at a coordinate that itself has no value, the only entry that can answer is `[undefinedₜ]`, the [catcher](#g-catcher). `[⇒]` covers every number but never catches `undefined`, so a fallback cannot hide a failed input.
 
 ```isn
 yaw() {
     [⇒] : 0,
-    [20ₜ ⇒ 60ₜ] : 3·(t - 20),
+    [20ₜ ⇒ 25ₜ] : 12,
+    [25ₜ ⇒ 60ₜ] : 30,
     [undefinedₜ] : hold,
 }
 ```
-<sub>Tested by [`ii_d_undefined_and_the_catcher`](tests/readme.rs#L280-L291)</sub>
 
-`yaw(sensor(t)ₜ)` reads 12 at 2, `hold` at 3.5 and 30 at 5. Without line 4 it would read `undefined` at 3.5, naming `sensor` as the cause. Since no other scope can cover an [undefined](#g-undefined) coordinate, line 4 means the same written first or last.
+`yaw(sensor(2ₜ)ₜ)` reads 12, while `yaw(sensor(3.5ₜ)ₜ)` reads `hold`:
+the sensor has no value at 3.5, so the catcher answers instead.
 
 **An undefined endpoint makes coverage unknown.** If a scope's end has no value, nobody knows what the scope covers. Readings inside its possible reach are `undefined`, with the endpoint as their provenance; they never fall through to earlier entries:
 
@@ -358,7 +366,7 @@ ramp() {
     [undefinedₜ ⇒ 5ₜ] : 1,
 }
 ```
-<sub>Tested by [`ii_d_an_undefined_endpoint`](tests/readme.rs#L294-L299)</sub>
+<sub>Tested by [`ii_d_an_undefined_endpoint`](tests/readme.rs#L304-L309)</sub>
 
 `ramp` reads `undefined` at 3 and 0 at 6, past the known end. A comparison in the IEEE or SQL style would read 0 at 3 and hide the failure. Written literally, as here, an undefined endpoint is specified as a warning, because every intent behind it has a precise spelling:
 
@@ -386,7 +394,7 @@ late(xₜ) {
     },
 }
 ```
-<sub>Tested by [`ii_e_nesting`](tests/readme.rs#L302-L305)</sub>
+<sub>Tested by [`ii_e_nesting`](tests/readme.rs#L312-L315)</sub>
 
 At 0.5, `late(0ₜ)` reads `{}`: the parent's span covers 0.5, but the child has not started. At 1.5 it reads `{ velocity: falling }`. At 3 it reads nothing at all, because the parent's span has ended, however long the child would have run. [VIII.D](#viiid-containment) proves that no child ever escapes.
 
@@ -425,30 +433,34 @@ tick() {
     [0.3ₜ] : 1,
 }
 ```
-<sub>Tested by [`ii_f_values`](tests/readme.rs#L308-L344)</sub>
+<sub>Tested by [`ii_f_values`](tests/readme.rs#L318-L353)</sub>
 
-`tick(0.1ₜ + 0.2ₜ)` reads 1. In binary floating point, 0.1 + 0.2 is 0.30000000000000004, where `tick` reads 0, and a sampler stepping by 0.1 passes the event without any error. The native functions `exp`, `sin`, `cos` and `sqrt` are approximate, and their readings say so: `sqrt(4)` reads `≈2`, and `sqrt(2)^2` reads `≈2.000000e0`, not 2.
+`tick(0.1ₜ + 0.2ₜ)` reads 1. In binary floating point, 0.1 + 0.2 is 0.30000000000000004, where `tick` reads 0, and a sampler stepping by 0.1 passes the event without any error. The approximate native functions are `exp`, `sin`, `cos` and `sqrt`, and their readings say so: `sqrt(4)` reads `≈2`, and `sqrt(2)^2` reads `≈2.000000e0`, not 2.
+
+The native `floor` returns the exact mathematical floor of an exact finite rational: `floor(-1/3)` is `-1`. Approximate inputs remain approximate after flooring, while either infinity is unchanged.
 
 **Infinity is a coordinate.** `x + ∞ = ∞` for finite *x*, so `xₜ + ∞ₜ` is `∞ₜ`. Expressions with no meaning, such as `−∞ + ∞` and `1/0`, are errors, not special values. `0·∞` is an error for now; that choice is provisional.
 
-**Paths inside values.** Inside a value, `a ⇒ b` is a continuous path over the enclosing finite scope: `a + (b − a)·progress`, where `progress` runs from 0 at the scope's start to 1 at its end. In brackets, the arrow spans the axis; in a value, it moves the value:
+**Smooth change.** A value holds across its scope and jumps at the scope's edges. To change smoothly, pass the position in as an [input](#g-input) and use it in the value, as `f(x) = x` does on paper:
 
 ```isn
-glow() {
-    [0ₜ ⇒ 2ₜ] : 0.6 ⇒ 1.0,
+glow(x) {
+    [0ₜ ⇒ 2ₜ] : 0.6 + 0.2·x,
 }
 ```
-<sub>Tested by [`ii_f_values`](tests/readme.rs#L308-L344)</sub>
+<sub>Tested by [`ii_f_values`](tests/readme.rs#L318-L353)</sub>
 
-| at | `progress` | `glow` |
-| --- | --- | --- |
-| 0 | 0 | 0.6 |
-| 0.5 | 0.25 | 0.7 |
-| 1 | 0.5 | 0.8 |
-| 2 | 1 | 1 |
-| 3 | no value | no value: no scope covers 3 |
+Read `glow(c)` at *c*:
 
-`progress` is reserved, like `t`.
+| at | `glow(at)` |
+| --- | --- |
+| 0 | 0.6 |
+| 0.5 | 0.7 |
+| 1 | 0.8 |
+| 2 | 1 |
+| 3 | no value: no scope covers 3 |
+
+The input and the coordinate are separate numbers, and both are visible on the page. In a value, `⇒` is an error: the arrow belongs inside brackets.
 
 <sub>[← I. A first stream](#i-a-first-stream) · [↑ contents](#contents) · [III. Calls, anchors and feedback →](#iii-calls-anchors-and-feedback)</sub>
 
@@ -461,22 +473,21 @@ velocity(xₜ, v) {
     [xₜ ⇒] : v,
 }
 
-odometer(xₜ, v) {
-    [xₜ ⇒] : v·(t - x),
+odometer(xₜ, v, position) {
+    [xₜ ⇒] : v·(position - x),
 }
 ```
-<sub>Tested by [`iii_a_inputs`](tests/readme.rs#L347-L360)</sub>
 
-An input written with `ₜ` is an **anchor**: the coordinate at which this copy of the stream begins. Inside the stream, the [anchor](#g-anchor)'s bare name is that coordinate as a number, so `t - x` is the distance travelled since the start. Every other input is a value or a stream:
+An input written with `ₜ` is an **anchor**: the coordinate at which this copy of the stream begins. Inside the stream, the [anchor](#g-anchor)'s bare name denotes that coordinate. Every other input is a value or a stream:
 
 | Call | at 1 | at 2 | at 5 | why |
 | --- | --- | --- | --- | --- |
 | `velocity(2ₜ, 3)` | no value | 3 | 3 | this copy begins at 2 |
 | `velocity(2ₜ, falling)` | no value | `falling` | `falling` | a free name is a value like any other |
-| `velocity(0ₜ, t)` | 1 | 2 | 5 | `t` is read at the coordinate being read |
-| `odometer(2ₜ, 3)` | no value | 0 | 9 | `t - x` is 0 at the anchor and 3 at 5 |
 
-A bare stream name passes the stream itself, so the callee can read it anywhere; in a value position, a bare stream is read at the current *t*. A stream without inputs is read at a coordinate by calling it: `xs(2ₜ)`, `total(t - 1ₜ)`.
+For the odometer, pass the position explicitly: `odometer(2ₜ, 3, 5)` read at 5 gives 9. The position input does not automatically track the coordinate.
+
+A bare stream name passes the stream itself, so the callee can read it anywhere. A stream without inputs is read at a coordinate by calling it: `xs(2ₜ)`.
 
 ### III.B. Reading behind and ahead
 
@@ -489,7 +500,7 @@ A stream reads its own past, or its future, by calling itself with a shifted anc
 | 3 | `speed` | `stopped` | `speed` |
 | 4 | `speed` | `speed` | `speed` |
 
-The impact moves one row down in the middle column and one row up in the right one. A shifted call is a pure delay only when everything in the stream is written relative to its anchor, as in `ball`. A scope fixed on the axis, such as `[3ₜ]`, or a value that uses a bare `t`, stays where it is while the anchor moves.
+The impact moves one row down in the middle column and one row up in the right one. A shifted call is a pure delay only when everything in the stream is written relative to its anchor, as in `ball`. A scope fixed on the axis, such as `[3ₜ]`, stays where it is while the anchor moves.
 
 The same construct gives recurrences:
 
@@ -499,9 +510,9 @@ x(aₜ) {
     [aₜ + 1ₜ ⇒] : x(aₜ + 1ₜ)/2 + 1,
 }
 ```
-<sub>Tested by [`iii_b_recurrence`](tests/readme.rs#L378-L385)</sub>
+<sub>Tested by [`iii_b_recurrence`](tests/readme.rs#L387-L394)</sub>
 
-This is xₙ = xₙ₋₁/2 + 1 with x₀ = 1. `x(1ₜ)` reads 1 at 1.5, 3/2 at 2 and 2.5, and 7/4 at 3.5, approaching 2. Unchanged arguments give the earlier self; changed arguments give an evolved state, as `bounce` in [III.D](#iiid-what-never-finishes) passes `v/2` to each bounce.
+This is xₙ = xₙ₋₁/2 + 1 with x₀ = 1. `x(1ₜ)` reads 1 at 1.5, 3/2 at 2 and 2.5, and 7/4 at 3.5, approaching 2. Unchanged arguments give the earlier self; changed arguments give an evolved state.
 
 Whether a self-call finishes depends on which side of the recursive scope its [base](#g-base) lies, not on the sign of the shift:
 
@@ -515,9 +526,9 @@ Whether a self-call finishes depends on which side of the recursive scope its [b
 A `-` shift is correct when the base lies at the end, as in countdowns, deadlines and backward induction. If no entry written after the recursive one covers part of its scope, a self-call that moves away from its base can never finish. That is an error, and its fix flips the sign ([VIII.G](#viiig-termination)). If a later entry does cover part of the scope, it may stop the chain, so the checker leaves the read to the step [budget](#g-budget) instead. Every other shifted call is legal in both directions—streams are passive, so reading ahead is allowed—and the checker will label it *1ₜ behind* or *1ₜ ahead*. The language never reinterprets a call: the same text means the same thing everywhere.
 
 > [!NOTE]
-> The checker does not report the direction error yet. Today, `x` above with its shift flipped to `x(aₜ - 1ₜ)` reads until the host's budget runs out and ends [unfinished](#g-unfinished), like the chains in [III.D.4](#iiid4-chains-that-run-forever).
+> The checker does not report the direction error yet. Today, `x` above with its shift flipped to `x(aₜ - 1ₜ)` reads until the host's budget runs out and ends [unfinished](#g-unfinished).
 
-### III.C. Cycles and running totals
+### III.C. Cycles
 
 A cycle is a self-call at the end of its period:
 
@@ -529,33 +540,17 @@ light(xₜ) {
     [xₜ + 60ₜ ⇒] : light(xₜ + 60ₜ),
 }
 ```
-<sub>Tested by [`iii_c_cycles_and_totals`](tests/readme.rs#L388-L398)</sub>
-
 `light(0ₜ)` reads `green` at 0, `yellow` at 31, `red` at 59, `green` at 60 and `red` at 1000.
-
-A running total needs no anchor. It shifts the coordinate instead: the base first, then a step that reads one unit earlier.
-
-```isn
-total() {
-    [⇒] : 0,
-    [0ₜ ⇒] : total(t - 1ₜ) + xs(t),
-}
-```
-<sub>Tested by [`iii_c_cycles_and_totals`](tests/readme.rs#L388-L398) · [`v_patterns`](tests/readme.rs#L491-L523)</sub>
-
-Over the list `xs` from [II.B](#iib-streams-and-scopes), `total` reads 3, 4, 8, 9 and 14 at 0 through 4. At 5 it is an error, because `xs` has no value there: the gap is reported, not treated as zero. Between whole numbers `xs` has no value either, so `total` is read at whole numbers.
 
 ### III.D. What never finishes
 
-A read either answers or says why it cannot. Five shapes of definition cannot answer. Three of them are caught as errors that point at the line responsible. The other two run until the host's step budget runs out, and the reading says so.
+A read either answers or says why it cannot. Three shapes of definition cannot answer; each is caught as an error that points at the line responsible.
 
 | Shape | Example | The reading | The fix |
 | --- | --- | --- | --- |
 | [a stream reads itself at the same coordinate](#iiid1-same-instant-loops) | `a` | error, at the read | an entry above the read, or a shifted read |
 | [a chain of reads with no base](#iiid2-missing-bases) | `m` | error, naming the gap | a base the chain can reach |
 | [a loop through other streams](#iiid3-loops-through-other-streams) | `p` and `q` | error, naming the stream | the same as for `a` |
-| [a chain that runs away from every base](#iiid4-chains-that-run-forever) | `ping` and `pong` | unfinished | a base ahead of the chain |
-| [infinitely many steps in finite time](#iiid5-accumulation) | `drop` | unfinished | a rest scope |
 
 > [!IMPORTANT]
 > An error is a finding: the reader saw the loop or the gap. *Unfinished* is not a finding. The reader only ran out of steps, and a larger budget might still finish. ISN never iterates implicitly, solves equations or caps recursion at a depth of its own choosing.
@@ -563,84 +558,44 @@ A read either answers or says why it cannot. Five shapes of definition cannot an
 #### III.D.1. Same-instant loops
 
 ```isn
-a() {
-    [⇒] : a(t) + 1,
+a(c) {
+    [⇒] : a(c) + 1,
 }
 ```
-<sub>Tested by [`iii_d_1_same_instant_loops`](tests/readme.rs#L401-L407)</sub>
 
-`a` asks for its own value at the coordinate it is defining, and no entry above line 2 can answer ([II.C](#iic-later-wins-per-key)). The reading is the same error at every coordinate:
+Calling `a(c)` asks for the same instance at the same coordinate, and no
+entry above the call can answer:
 
 ```text
 error: `a` reads itself at the coordinate it is defining
  --> loop.isn:2:11
   |
-2 |     [⇒] : a(t) + 1,
+2 |     [⇒] : a(c) + 1,
   |           ^^^^ same coordinate, and no entry above line 2
   |
   = note: a read at the same coordinate sees only the entries above it
 ```
-<sub>Tested by [`iii_d_1_same_instant_loops`](tests/readme.rs#L401-L407)</sub>
 
-Read as an equation, a = a + 1 has no solution; a = a has every number as a solution, and a = a² has two. A loop at one coordinate can have none, one or many, so the core refuses all of them. Solving such loops belongs in a library, never in the core. There are two fixes. Put an entry above the read, as `boost` does in [II.C](#iic-later-wins-per-key), or read another coordinate and give the chain a base, as in III.D.2.
+Read as an equation, a = a + 1 has no solution; a = a has every number as a solution, and a = a² has two. A loop at one coordinate can have none, one or many, so the core refuses all of them. Solving such loops belongs in a library, never in the core. There are two fixes: provide an entry above the self-read, or read another coordinate and give the chain a base, as in III.D.2.
 
 #### III.D.2. Missing bases
 
-A read at another coordinate is a step in a chain. The chain has to end at a base:
+A read at another coordinate is a step in a chain. The chain has to end at a base. A gap is never zero; arithmetic on no value is an error.
 
 ```isn
-m() {
-    [0ₜ ⇒] : m(t - 1ₜ) + 1,
+m(aₜ) {
+    [aₜ ⇒] : m(aₜ + 1ₜ) + 1,
 }
-```
-<sub>Tested by [`iii_d_2_missing_bases`](tests/readme.rs#L410-L421)</sub>
 
-Read at 3, `m` steps back to 2, 1, 0 and then −1, where no scope covers it. The read fails, and the error names the gap the chain fell into:
-
-```text
-error: `m(t - 1ₜ)` has no value here
- --> m.isn:2:14
-  |
-2 |     [0ₜ ⇒] : m(t - 1ₜ) + 1,
-  |              ^^^^^^^^^ no value
-  |
-  = note: `m` has no value at -1: no scope covers it
-  = note: arithmetic on no value is an error; a gap is never treated as zero
-```
-<sub>Tested by [`iii_d_2_missing_bases`](tests/readme.rs#L410-L421)</sub>
-
-One line written above the step is the base:
-
-```isn
-count() {
+count(aₜ) {
     [⇒] : 0,
-    [0ₜ ⇒] : count(t - 1ₜ) + 1,
+    [aₜ ⇒] : count(aₜ + 1ₜ) + 1,
 }
 ```
-<sub>Tested by [`iii_d_2_missing_bases`](tests/readme.rs#L410-L421)</sub>
 
-```mermaid
-flowchart LR
-    subgraph m["m, read at 3"]
-        direction LR
-        m3["3"] --> m2["2"] --> m1["1"] --> m0["0"] --> mg["−1<br/>no scope: error"]
-    end
-    subgraph count["count, read at 3"]
-        direction LR
-        c3["3"] --> c2["2"] --> c1["1"] --> c0["0"] --> cb["−1<br/>line 2: 0"]
-    end
-```
-
-| at | `m` | `count` | why |
-| --- | --- | --- | --- |
-| −1 | no value | 0 | `m` has no scope there; `count` has its base |
-| 0 | error | 1 | one step back reaches −1 |
-| 2.5 | error | 3 | 2.5, 1.5, 0.5, −0.5: a chain keeps its fraction |
-| 3 | error | 4 | four steps, then the base |
-| 100 | error | 101 | a hundred steps, each one a read |
-
-> [!WARNING]
-> A gap is never zero. Were it zero, `m` would read 1 at 0, and the missing base would go unnoticed. Arithmetic on no value is an error.
+At 3, `m(0ₜ)` eventually reaches `m(4ₜ)`, which has no value there:
+the addition is an error. `count(0ₜ)` reaches its fallback instead and
+reads 4. The shifted anchor advances; the coordinate being read stays 3.
 
 #### III.D.3. Loops through other streams
 
@@ -648,16 +603,13 @@ A loop need not stay inside one stream:
 
 ```isn
 p() {
-    [⇒] : q(t),
+    [⇒] : q,
 }
 
 q() {
-    [⇒] : p(t),
+    [⇒] : p,
 }
 ```
-<sub>Tested by [`iii_d_3_loops_through_other_streams`](tests/readme.rs#L424-L428)</sub>
-
-Reading `p` needs `q` at the same coordinate, which needs `p`. It is the loop of III.D.1, spread over two streams, and it is the same error, raised at the stream that closes the loop:
 
 ```text
 error: a loop at one coordinate: reading `p` at 0 needs itself
@@ -666,44 +618,38 @@ error: a loop at one coordinate: reading `p` at 0 needs itself
 1 | p() {
   | ^ this stream
 ```
-<sub>Tested by [`iii_d_3_loops_through_other_streams`](tests/readme.rs#L424-L428)</sub>
 
 #### III.D.4. Chains that run forever
 
-Shift the reads, and the loop becomes a chain that never closes:
+Shift the anchors on each call and the calls form a chain rather than a
+same-instance loop:
 
 ```isn
-ping() {
-    [⇒] : pong(t + 1ₜ),
+ping(aₜ) {
+    [⇒] : pong(aₜ - 1ₜ),
 }
 
-pong() {
-    [⇒] : ping(t + 1ₜ),
+pong(aₜ) {
+    [⇒] : ping(aₜ - 1ₜ),
 }
 ```
-<sub>Tested by [`iii_d_4_chains_that_run_forever`](tests/readme.rs#L431-L444)</sub>
 
-`ping` at 0 needs `pong` at 1, `ping` at 2, and so on without end. No coordinate repeats, so this is not a loop, and in general no checker can tell a chain that never ends from one that ends further on ([VIII.I](#viiii-two-counters)). The reader stops when the host's budget runs out, and the reading is *unfinished after 2001 steps*: not a value, and not an error. The fix is a base ahead of the chain, written after the entry it overrides:
+`ping(0ₜ)` remains unfinished when the read budget runs out. A later entry
+can give the chain a base:
 
 ```isn
-ping() {
-    [⇒] : pong(t + 1ₜ),
-    [10ₜ ⇒] : done,
+ping(aₜ) {
+    [⇒] : pong(aₜ - 1ₜ),
+    [aₜ + 10ₜ ⇒] : done,
 }
 
-pong() {
-    [⇒] : ping(t + 1ₜ),
+pong(aₜ) {
+    [⇒] : ping(aₜ - 1ₜ),
 }
 ```
-<sub>Tested by [`iii_d_4_chains_that_run_forever`](tests/readme.rs#L431-L444)</sub>
 
-| at | reading | why |
-| --- | --- | --- |
-| 0, 0.5, 9.5 | `done` | the chain climbs until `ping` is read at 10 or later |
-| 10 | `done` | line 3 answers at once |
-| −2000 | unfinished | the base is 2010 steps away; the budget here is 2000 |
-
-The last row is the budget at work, not a fault in `ping`. A host that allows more steps reads `done` there too.
+With that entry, `ping(0ₜ)` at 0 reads `done` after the shifted anchors
+reach the base. A more distant coordinate may need a larger read budget.
 
 #### III.D.5. Accumulation
 
@@ -712,48 +658,41 @@ A ball dropped from 4.9, bouncing with half its speed each time:
 ```isn
 g: 9.8
 
-drop() {
-    [0ₜ ⇒ 1ₜ] : 4.9 - g·t²/2,
-    [1ₜ ⇒] : bounce(1ₜ, 4.9),
+drop(position) {
+    [0ₜ ⇒ 1ₜ] : 4.9 - g·position²/2,
+    [1ₜ ⇒] : bounce(1ₜ, 4.9, position),
     [3ₜ ⇒] : 0,
 }
 
-bounce(xₜ, v) {
-    [xₜ ⇒ xₜ + (2·v/g)ₜ] : v·(t - x) - g·(t - x)²/2,
-    [xₜ + (2·v/g)ₜ ⇒] : bounce(xₜ + (2·v/g)ₜ, v/2),
+bounce(xₜ, v, position) {
+    [xₜ ⇒ xₜ + (2·v/g)ₜ] : v·(position - x) - g·(position - x)²/2,
+    [xₜ + (2·v/g)ₜ ⇒] : bounce(xₜ + (2·v/g)ₜ, v/2, position),
 }
 ```
-<sub>Tested by [`iii_d_5_accumulation`](tests/readme.rs#L447-L461)</sub>
 
-| *t* | Height | Phase |
-| --- | --- | --- |
-| 0.5 | 147/40 = 3.675 | the drop |
-| 1.5 | 49/40 = 1.225 | bounce 1 |
-| 2.25 | 49/160 = 0.30625 | bounce 2 |
-| 2.9 | 147/32000 ≈ 0.0046 | bounce 5 |
-| 2.999 | 8967/81920000000 ≈ 1.1 × 10⁻⁷ | bounce 11 |
-| 3 and later | 0 | the rest scope |
-
-Each bounce lasts half as long as the one before, so the bounces accumulate at t = 1 + (1 + 1/2 + 1/4 + …) = 3. Without the rest scope `[3ₜ ⇒] : 0`, a read at 3 would have to pass infinitely many bounces, and it ends unfinished. Written last, the rest scope wins from 3 onward by order alone. This is Zeno's paradox as a program; [VIII.G](#viiig-termination) shows why no read at 3 can finish without the rest scope.
+Read `drop(c)` at *c*. Each bounce lasts half as long as the one before,
+so the bounces accumulate at 3. The last scope makes the ball rest from
+3 onward. Without it, a read at 3 must pass infinitely many bounces and
+remains unfinished when the budget runs out.
 
 <sub>[← II. Primitives](#ii-primitives) · [↑ contents](#contents) · [IV. Free names and units →](#iv-free-names-and-units)</sub>
 
 ## IV. Free names and units
 
-A name that is bound nowhere is a **free input**. It is neither an error nor a placeholder: like a letter in a formula, it is an input of the description. Readings keep it as a symbol, as in `velocity: falling` or `falling + 1`, until something binds it, and binding some names gives a partly numeric answer. This is why the ball in [I](#i-a-first-stream) runs as written. With two bindings added,
+A name that is bound nowhere is a **free input**. It is neither an error nor a placeholder: like a letter in a formula, it is an input of the description. Readings keep it as a symbol, as in `velocity: falling` or `falling + 1`, until something binds it, and binding some names gives a partly numeric answer. This is why the ball in [I](#i-a-first-stream) runs as written.
+
+For example, add these bindings to the ball:
 
 ```isn
-falling: -9.8·t
+falling: -9.8·position
 stopped: 0
 ```
-<sub>Tested by [`iv_free_names_and_units`](tests/readme.rs#L464-L488)</sub>
 
-| *t* | `ball(0ₜ)` |
-| --- | --- |
-| 1 | `{ velocity: -9.8 }` |
-| 1.5 | `{ velocity: -14.7 }` |
-| 2 | `{ velocity: 0, mass: empty }` |
-| 3 | `{ velocity: speed, mass: empty }` |
+With `position` bound to 1.5, reading `ball(0ₜ)` at 1.5 gives
+`{ velocity: -14.7 }`. Binding `position` is explicit; it does not
+automatically follow the read coordinate.
+
+For a point `[marker] : 3` with free `marker`, a read at 2 says `3 when marker = 2; no value otherwise`. The condition refers to the requested coordinate; the free name has not been silently bound.
 
 **A free boundary gives a conditional reading.** If the ball falls for `dropₜ` instead of `2ₜ`, then at 3 it reads `falling` when drop > 3, `stopped` when drop = 3 and `speed` when drop < 3. The reader derives that split by comparing scope ends with the free name in place of a number. Where the ends are not linear in one free name, it reports only that the reading depends on `drop`. The same move turns a vague end into a precise condition:
 
@@ -763,18 +702,18 @@ patient(rₜ) {
     [3ₜ ⇒ rₜ] : sick,
 }
 ```
-<sub>Tested by [`iv_free_names_and_units`](tests/readme.rs#L464-L488)</sub>
 
 On day 100, `patient` reads `well` for r = 10 or 50 and `sick` for r = 100 or 200: exactly when r ≥ 100. Written with `undefinedₜ` in place of `rₜ`, it would read `undefined` on every day from 3 on.
 
-A free name one edit away from a defined name, such as `fallng`, is specified as a warning: a likely typo ([VII.G](#viig-diagnostics)).
+A free name one edit away from a uniquely matching visible stream or input,
+such as `fallng` near `falling`, gives a likely-typo warning. It remains a
+free input; the warning does not change its reading ([VII.G](#viig-diagnostics)).
 
 **Units are free names too.** `m`, `s` and `N` multiply and divide like any other names, so `(3·m/s)·(2·s)` reads `6·m`. Adding unlike units has no simpler form: `3·m + 2·s` stays as written, and the checker is specified to warn of the mismatch. A binding converts:
 
 ```isn
 lbf: 4.448222·N
 ```
-<sub>Tested by [`iv_free_names_and_units`](tests/readme.rs#L464-L488)</sub>
 
 With it, `10·lbf·s + 5·N·s` reads `49.48222·N·s`. That one conversion is the Mars Climate Orbiter loss of 1999: ground software reported thruster impulse in pound-force seconds where newton-seconds were expected, and the resulting trajectory errors built up over the cruise until the spacecraft was lost on arrival at Mars. Open: `m` for metre collides with `m` for mass.
 
@@ -782,7 +721,11 @@ With it, `10·lbf·s + 5·N·s` reads `49.48222·N·s`. That one conversion is t
 
 ## V. Patterns
 
-Patterns are not features. Each one below is ordinary ISN, built from the primitives above; the standard library names the common ones and is written in ISN itself, so every helper can be read and stepped like user code. Cycles ([III.C](#iiic-cycles-and-running-totals)) and rest scopes ([III.D](#iiid-what-never-finishes)) are patterns too.
+Patterns are not features. Each one below is ordinary ISN, built from the primitives above; the standard library names the common ones and is written in ISN itself, so every helper can be read and stepped like user code. Cycles ([III.C](#iiic-cycles)) are patterns too.
+
+More runnable examples, including explicit position inputs and named-coordinate lookups, are in [ISN patterns](docs/patterns.md).
+
+[`snap(x, q)`](stdlib/snap.isn) maps a value to the caller's grid using `floor(x/q)·q`. For exact inputs its result is exact; a positive `q` rounds down, a negative `q` rounds up, and zero is an error. Include the definition in the program to use it: library imports are not yet implemented.
 
 ### V.A. Comparisons instead of `if`
 
@@ -800,9 +743,10 @@ under40() {
     [40ₜ] : 0,
 }
 ```
-<sub>Tested by [`v_patterns`](tests/readme.rs#L491-L523)</sub>
 
 `below40(cₜ)` reads 1 exactly when c ≤ 40. The point written last makes `under40(cₜ)` read 1 exactly when c < 40. ISN needs no open brackets: [VIII.H](#viiih-comparisons-are-exact) shows that closed scopes and order express any finite union of intervals exactly.
+
+[`comparisons.isn`](stdlib/comparisons.isn) provides `below(bound)`, `under(bound)`, `above(bound)` and `over(bound)` for caller-supplied bounds. They compare the coordinate being read with the bound; `below` and `above` include it, while `under` and `over` exclude it. Include the definitions in the program to use them; library imports are not yet implemented.
 
 Tagging a stream's output with `ₜ` turns it into a coordinate. Then a decision is a stream read at another stream's value:
 
@@ -812,11 +756,10 @@ mode() {
     [⇒ 40ₜ] : descent,
 }
 ```
-<sub>Tested by [`v_patterns`](tests/readme.rs#L491-L523)</sub>
-
-`mode(alt(t)ₜ)` reads `descent` exactly when the altitude is at most 40, and the scope that won is the reason: *`descent`, because alt(t) lies in `[⇒ 40ₜ]`*.
 
 ### V.B. Arithmetic helpers
+
+These definitions are also available in [`stdlib/arithmetic.isn`](stdlib/arithmetic.isn); include them in a program to use them.
 
 ```isn
 abs(x) {
@@ -844,11 +787,12 @@ zero() {
     [0ₜ] : 1,
 }
 ```
-<sub>Tested by [`v_patterns`](tests/readme.rs#L491-L523)</sub>
 
 Each is exact on rationals: x² is a perfect square, so its square root is exact. `outside` reads 0 inside [lo, hi] and the distance to it outside, which makes an envelope check one stream. `zero(dₜ)` reads 1 exactly when d = 0.
 
 ### V.C. Logic as arithmetic
+
+The definitions are in [`stdlib/logic.isn`](stdlib/logic.isn); include [`stdlib/arithmetic.isn`](stdlib/arithmetic.isn) first for `zero`.
 
 With 0 for false and 1 for true, logic is arithmetic:
 
@@ -865,11 +809,12 @@ breaks(p, q) {
     [⇒] : p·(1 - q),
 }
 ```
-<sub>Tested by [`v_patterns`](tests/readme.rs#L491-L523)</sub>
 
 *And* is `p·q`; *or* is `p + q - p·q`. `breaks(p, q)` reads 1 exactly when *p* holds and *q* does not: when *p implies q* is broken.
 
 ### V.D. Events
+
+`pulse` and `running` are also in [`stdlib/streams.isn`](stdlib/streams.isn); include their definitions in a program to use them.
 
 An event is a point scope:
 
@@ -879,7 +824,7 @@ pulse(aₜ) {
     [aₜ] : 1,
 }
 ```
-<sub>Tested by [`v_d_events`](tests/readme.rs#L526-L537)</sub>
+<sub>Tested by [`v_d_events`](tests/readme.rs#L536-L547)</sub>
 
 `pulse(2ₜ)` reads 1 at 2 and 0 everywhere else. A chain of events is a chain of anchors: an entry at `[aₜ + 2ₜ]` happens two units after `aₜ`, wherever `aₜ` lands.
 
@@ -890,7 +835,7 @@ launch(aₜ) {
     [aₜ + 2ₜ] : liftoff,
 }
 ```
-<sub>Tested by [`v_d_events`](tests/readme.rs#L526-L537)</sub>
+<sub>Tested by [`v_d_events`](tests/readme.rs#L536-L547)</sub>
 
 | at | `launch(5ₜ)` |
 | --- | --- |
@@ -909,9 +854,9 @@ An event that never happens sits at ∞ₜ. `pulse(∞ₜ)` reads 0 and `launch(
 | a = 7 | `ignition` |
 | a > 7 | `waiting` |
 
-### V.E. Running totals and windows
+### V.E. Running totals
 
-`total` in [III.C](#iiic-cycles-and-running-totals) sums one fixed list. Taking the stream as an input sums any of them:
+Taking a stream as an input sums it:
 
 ```isn
 running(f, aₜ) {
@@ -919,40 +864,48 @@ running(f, aₜ) {
     [aₜ + 1ₜ ⇒] : f(aₜ) + running(f, aₜ + 1ₜ),
 }
 ```
-<sub>Tested by [`v_patterns`](tests/readme.rs#L491-L523) · [`vii_g_errors_found_by_a_read`](tests/readme.rs#L596-L605)</sub>
+<sub>Tested by [`vii_g_errors_found_by_a_read`](tests/readme.rs#L606-L615)</sub>
 
 `running(xs, 0ₜ)` reads 3, 4, 8, 9 and 14 at 0 through 4, and 8 at 2.5; at 5, `xs` has no value and the read is an error. `f` is passed by name, so `f(aₜ)` reads it at the anchor.
 
-A sliding window is a difference of totals:
+Give the total a zero before its start, then read the earlier total to
+obtain a three-step window:
 
 ```isn
-window3() {
-    [⇒] : total(t) - total(t - 3ₜ),
+total() {
+    [⇒] : 0,
+    [0ₜ ⇒] : running(xs, 0ₜ),
 }
 ```
-<sub>Tested by [`v_patterns`](tests/readme.rs#L491-L523)</sub>
 
-`window3` reads 8 at 2 and 10 at 4.
+```isn
+window3(c) {
+    [⇒] : total - total((c - 3)ₜ),
+}
+```
+
+`window3(4)` read at 4 gives 10. The caller supplies `c` explicitly.
 
 ### V.F. Lists and families
 
 A list's length is not a value stored anywhere; it is a question about the list's scopes, which the planned coverage [query](#g-query) answers ([VII.F](#viif-queries)). A family is one stream per value of an input:
 
 ```isn
-star(k) {
+star(k, position) {
     [⇒] : {
         x: sx(kₜ),
-        y: sy(kₜ) + 0.1·t,
+        y: sy(kₜ) + 0.1·position,
     },
 }
 ```
-<sub>Tested by [`v_patterns`](tests/readme.rs#L491-L523)</sub>
 
-`star(k)` places star *k* at the *k*-th entries of two lists, `sx` and `sy`, drifting upward with *t*. This is how ISN gets a second dimension without a second axis.
+`star(k, position)` places star *k* using the *k*-th entries of two lists,
+`sx` and `sy`, and the explicitly supplied position. This is how ISN gets a
+second dimension without a second axis.
 
 ### V.G. State machines
 
-A turnstile: 0 is locked, 1 unlocked. A coin unlocks it, a push locks it, and otherwise it keeps its state.
+A turnstile can be represented as a state machine: 0 is locked, 1 unlocked; a coin unlocks it, a push locks it, and otherwise it keeps its state.
 
 ```isn
 coin() {
@@ -965,31 +918,30 @@ push() {
     [4ₜ] : 1,
 }
 
-turnstile() {
-    [⇒] : 0,
-    [1ₜ ⇒] : coin(t) + (1 - coin(t))·(1 - push(t))·turnstile(t - 1ₜ),
+turnstile(aₜ, state) {
+    [aₜ ⇒] : state,
+    [aₜ + 1ₜ ⇒] : turnstile(aₜ + 1ₜ, coin(aₜ + 1ₜ) + (1 - coin(aₜ + 1ₜ))·(1 - push(aₜ + 1ₜ))·state),
 }
 ```
-<sub>Tested by [`v_patterns`](tests/readme.rs#L491-L523)</sub>
 
-Read at whole ticks, `turnstile` reads 0 at 1, 1 at 2 and 3, and 0 at 4 and 5. The state is the stream's own value one tick earlier; the transitions are arithmetic on 0 and 1.
+`turnstile(1ₜ, 0)` is locked at 1, unlocked at 2 and 3, and locked
+again at 4. Each call advances the anchor and carries the next state.
 
 ### V.H. Requirement monitors
 
-A requirement becomes a stream that reads 1 wherever it is broken:
+A requirement becomes a stream that reads 1 wherever it is broken. A monitor is an ordinary stream, with readings, provenance and [diagnostics](#g-diagnostic) like any other. When two requirements set the same output, ISN settles the overlap silently by order, as it settles any overlap; the requirements [profile](#g-profile) turns such overlaps into errors ([VII.H](#viih-profiles)).
 
 ```isn
-engine_off() {
+engine_off(c) {
     [⇒] : 0,
-    [landedₜ ⇒] : engine(t),
+    [landedₜ ⇒] : engine(cₜ),
 }
 ```
-<sub>Tested by [`v_patterns`](tests/readme.rs#L491-L523)</sub>
 
-*After landing, the engine is off*: `engine_off` reads 1 wherever the engine runs after `landed`, a free name until bound. A monitor is an ordinary stream, with readings, provenance and [diagnostics](#g-diagnostic) like any other. When two requirements set the same output, ISN settles the overlap silently by order, as it settles any overlap; the requirements [profile](#g-profile) turns such overlaps into errors ([VII.H](#viih-profiles)).
+At 5, `engine_off(5)` reads `engine(5)` if `landed ≤ 5` and 0 otherwise.
 
 [fret_fsm.isn](examples/fret_fsm.isn) writes the 13 requirements of the finite-state-machine case study in NASA's FRET this way, each a condition with one of three timings: *always*, *for 5 ticks* or *within 5 ticks*. Each monitor agrees with the past-time formula FRET generates for it, checked three ways. Every condition agrees on a representative of every class of input values its comparisons with constants can tell apart. Every timing agrees on every sequence of condition values up to the length at which two machines of their sizes must differ, if they differ at all. Every whole monitor agrees on every trace of length 1 to 3.
-<sub>Tested by [`fret_fsm_conditions_agree_with_fret`](tests/demos.rs#L858-L878) · [`fret_fsm_timings_agree_with_fret`](tests/demos.rs#L881-L928) · [`fret_fsm_monitors_agree_with_fret_on_every_short_trace`](tests/demos.rs#L937-L967)</sub>
+<sub>Tested by [`fret_fsm_conditions_agree_with_fret`](tests/demos.rs#L913-L933) · [`fret_fsm_timings_agree_with_fret`](tests/demos.rs#L936-L983) · [`fret_fsm_monitors_agree_with_fret_on_every_short_trace`](tests/demos.rs#L992-L1022)</sub>
 
 <sub>[← IV. Free names and units](#iv-free-names-and-units) · [↑ contents](#contents) · [VI. Shorthands →](#vi-shorthands)</sub>
 
@@ -1019,7 +971,7 @@ ball(xₜ) {
     },
 }
 ```
-<sub>Tested by [`vi_the_long_form_reads_like_the_short_form`](tests/readme.rs#L540-L549)</sub>
+<sub>Tested by [`vi_the_long_form_reads_like_the_short_form`](tests/readme.rs#L550-L559)</sub>
 
 It reads exactly like the short form in [I](#i-a-first-stream), at every coordinate, for every finite anchor. Each step from one to the other is a shorthand, and the checker will offer each as a hint only when the rewrite provably changes no reading:
 
@@ -1030,9 +982,8 @@ It reads exactly like the short form in [I](#i-a-first-stream), at every coordin
 | `[aₜ ⇒ aₜ]` | `[aₜ]` | *a* is not the keyword `undefined`: `[undefinedₜ]` is the catcher of [II.D](#iid-gaps-undefined-and-the-terminal-sink) |
 | a stream whose one entry is `[⇒] : v` | `name: v` | always: this defines the shorthand |
 | `velocity(aₜ, v)` in a block, where `velocity` is `[xₜ ⇒] : v` | `velocity: v` | *a* lies at or before the start of the enclosing scope |
-| `[a ⇒ b] : v`, then `[b ⇒ c] : v` | `[a ⇒ c] : v` | the two are adjacent, with *a* ≤ *b* ≤ *c*, and *v* uses neither `progress`, directly or through a call with inputs, nor a read of its own stream at the same coordinate |
 
-[VIII.F](#viiif-hints-preserve-readings) proves each row, and shows that no condition can be dropped. The wrapper row is the subtle one. Inside `[xₜ ⇒ xₜ + 2ₜ]`, `velocity(xₜ + 1ₜ, falling)` reads `{}` at x + 0.5, while `velocity: falling` reads `{ velocity: falling }` there; the hint must not fire, and does not.
+[VIII.F](#viiif-hints-preserve-readings) proves each row. The wrapper row is the subtle one. Inside `[xₜ ⇒ xₜ + 2ₜ]`, `velocity(xₜ + 1ₜ, falling)` reads `{}` at x + 0.5, while `velocity: falling` reads `{ velocity: falling }` there; the hint must not fire, and does not.
 
 **The `xₜ: 1` trap.** `name: value` defines a name, and a definition name takes no subscript. `xₜ: 1` is therefore an error, not a point: the point is `[xₜ] : 1`.
 
@@ -1073,19 +1024,21 @@ The grammar lives in [isn.ebnf](isn.ebnf), in W3C EBNF. The text below is the sa
 /* ISN grammar, in W3C EBNF notation (https://www.w3.org/TR/xml/#sec-notation).
    This file is the source of truth; README section VII.B shows the same text.
    The lexer maps Unicode aliases to ASCII tokens before parsing.
-   Whitespace and comments may appear between any two tokens. */
+   Spaces and comments are trivia. A line feed ends a top-level binding only outside
+   brackets. A line feed before `(` prevents a postfix call; the separate `NAME args`
+   block-entry form is not subject to that rule. */
 
 file     ::= item*
 item     ::= stream | binding
-stream   ::= NAME params? body
-binding  ::= NAME ':' value
+stream   ::= NAME TAG* params? body
+binding  ::= NAME TAG* params? ':' value
 
 params   ::= '(' ( param ( ',' param )* ','? )? ')'
-param    ::= NAME TAG?
+param    ::= NAME TAG*
 
 body     ::= '{' ( entry ( ',' entry )* ','? )? '}'
 entry    ::= scope ':' value
-           | NAME ':' value
+           | NAME TAG* ':' value
            | NAME args
 
 scope    ::= '[' ( sum ( '=>' sum? )? | '=>' sum? ) ']'
@@ -1094,33 +1047,40 @@ value    ::= sum ( '=>' sum )?
 sum      ::= product ( ( '+' | '-' ) product )*
 product  ::= unary ( ( '*' | '/' ) unary )*
 unary    ::= '-' unary | power
-power    ::= postfix ( '^' unary )?
-postfix  ::= primary ( args | TAG )*
+power    ::= postfix ( '^' unary | superscript-power )?
+postfix  ::= primary ( postfix-call | TAG )*
+postfix-call ::= args               /* `(` must not have a line feed before it */
 args     ::= '(' ( value ( ',' value )* ','? )? ')'
 primary  ::= NUMBER | NAME | 'inf' | 'undefined' | '(' value ')' | body
 
 NUMBER   ::= DIGIT+ ( '.' DIGIT+ )? ( [eE] [+-]? DIGIT+ )?
-NAME     ::= START ( START | DIGIT )*   /* not 'inf' or 'undefined'; a trailing '_t' is split off as TAG, repeatedly */
+NAME     ::= START ( START | DIGIT )*  /* maximal name before trailing `_t` tags are split; not `inf` or `undefined` */
 START    ::= [a-zA-Z_] | LETTER
 LETTER   ::= [#xC0-#xD6] | [#xD8-#xF6] | [#xF8-#x24F] | [#x391-#x3A9] | [#x3B1-#x3C9] | [#x410-#x44F]
              /* Latin-1 and Latin Extended letters, Greek, Cyrillic; may widen to UAX #31 XID_Start */
 DIGIT    ::= [0-9]
-TAG      ::= '_t'
-COMMENT  ::= '//' [^#xA]*               /* provisional */
+TAG      ::= '_t' | 'ₜ'            /* `_t` is split repeatedly from a name's end; bare `_t` is also a tag */
+superscript-power ::= superscript-digit+ | '⁻' superscript-digit+
+superscript-digit ::= '⁰' | '¹' | '²' | '³' | '⁴' | '⁵' | '⁶' | '⁷' | '⁸' | '⁹'
+COMMENT  ::= '//' [^#xA]*           /* provisional */
+
+/* Every `ₜ` is a TAG, even between name characters. `_t` inside a name is retained
+   unless it is a trailing suffix: `max_temp` is one NAME, `x_t_t` is NAME plus two
+   TAGs, and bare `_t` is one TAG. The superscript form is lexed as `^` followed by
+   its signed decimal exponent. */
 ```
 
-**Tokens.** The lexer maps each Unicode alias in [VII.A](#viia-from-notation-to-language) to its ASCII token before parsing, keeping source offsets. `inf` and `undefined` are keywords. A trailing `_t` is split off a name as a `TAG`, repeatedly, so `x_t_t` lexes as `x`, `TAG`, `TAG`.
+**Tokens.** The lexer maps each Unicode alias in [VII.A](#viia-from-notation-to-language) to its ASCII token before parsing, keeping source offsets. `inf` and `undefined` are keywords. A maximal name is split at each trailing ASCII `_t`; a bare `_t` is also a tag, and every `ₜ` is a tag, even between name characters. Thus `max_temp` is one name, `x_t_t` is `x` tagged twice, and `aₜb` is not one name and is rejected. A space before a tag is allowed wherever a tag is allowed. Superscript digits, optionally preceded by `⁻`, are powers: `3²` is `3^2`.
 
-**Layout.** Whitespace is free, with two exceptions. A line break ends a top-level binding unless it falls inside brackets, so a file of bindings needs no separators. A `(` at the start of a line never begins a call, so a parenthesised expression on a new line cannot be swallowed by the line above.
+**Layout.** Spaces and comments are ignored between tokens. A line feed ends a top-level binding only outside brackets, so a file of bindings needs no separators and a binding can span lines inside brackets. In an expression, `(` begins a postfix call only if no line feed precedes it; `f` followed by `(1)` on the next line is not a call. The separate `name(args)` block-entry form accepts its opening parenthesis on a new line.
 
 **Static rules** that the grammar alone does not express:
 
 * A block value holds only keyed entries: `name: value` or `name(args)`.
 * A definition name takes no subscript: `x_t: 1` is an error ([VI](#vi-shorthands)).
-* `t` and `progress` are reserved and cannot be bound.
-* A value path `a => b` needs a finite enclosing scope that is not a point.
+* `⇒` in a value is an error; it belongs inside brackets.
 * There is no juxtaposition: `2v` and `a/2v` are errors with a suggested fix.
-* No name ends in `_t`.
+* No name token ends in `_t`; a trailing `_t` is a tag instead.
 
 ### VII.C. Desugaring
 
@@ -1137,16 +1097,16 @@ Every shorthand is rewritten into a small core before anything else runs. The co
 | `[a =>]` | `[a => inf_t]` |
 | `[=> b]` | `[-inf_t => b]` |
 | `[=>]` | `[-inf_t => inf_t]` |
-| `a => b` in a value | `a + (b - a)*progress` |
+| `f(x): v` at top level | a stream `f(x)` whose one entry is `[=>] : v` |
 
-Two rows of the table apply to the constant `g: 9.8` of [III.D.5](#iiid5-accumulation). Its core is:
+Two rows of the table apply to the constant `g: 9.8`. Its core is:
 
 ```isn
 g() {
     [-inf_t => inf_t] : 9.8,
 }
 ```
-<sub>Tested by [`vii_c_a_value_is_a_scope_over_every_coordinate`](tests/readme.rs#L552-L558)</sub>
+<sub>Tested by [`vii_c_a_value_is_a_scope_over_every_coordinate`](tests/readme.rs#L562-L568)</sub>
 
 Both read 9.8 at every coordinate, −∞ and ∞ included. Every rule above is a definition, so [desugaring](#g-desugaring) changes no reading. The hints in [VII.G](#viig-diagnostics) run it backwards, and only where [VIII.F](#viiif-hints-preserve-readings) proves the reverse step safe.
 
@@ -1172,33 +1132,21 @@ read(s, c, upto):
 
 A top-level read is `read(s, c, all)`. Two rules complete it:
 
-* **A value that is only a read passes *no value* through.** `[1_t =>] : bounce(1_t, 4.9)` has no value wherever `bounce` has none, and the reason travels with it.
-* **Arithmetic on *no value* is an error.** `total(t - 1_t) + xs(t)` at 5 is an error, because `xs` has no value at 5. A gap is never treated as zero.
+* **A value that is only a read passes *no value* through.** The reason travels with it.
+* **Arithmetic on *no value* is an error.** A gap is never treated as zero.
 
 A read ends in one of six ways:
 
-| Outcome | Example | What it carries |
-| --- | --- | --- |
-| a value | `total` at 2 reads 8 | the winning line: `total`, line 3 |
-| a gap | `level` at 4 ([VII.G](#viig-diagnostics)) | the stream and coordinate that nothing covers |
-| `undefined` | `sensor` at 3.5 ([II.D](#iid-gaps-undefined-and-the-terminal-sink)) | the line that declared it |
-| unknown coverage | `ramp` at 3 ([II.D](#iid-gaps-undefined-and-the-terminal-sink)) | the endpoint that has no value |
-| an error | `total` at 5 | the expression, and the gap inside it |
-| unfinished | `drop` at 3 without its rest scope ([III.D](#iiid-what-never-finishes)) | the step budget that ran out |
+| Outcome | What it carries |
+| --- | --- |
+| a value | the winning line |
+| a gap | the stream and coordinate that nothing covers |
+| `undefined` | the line that declared it |
+| unknown coverage | the endpoint that has no value |
+| an error | the expression, and the gap inside it |
+| unfinished | the step budget that ran out |
 
-Provenance is not a log kept beside the computation. It is the computation: every read is a choice of [winner](#g-winner), and the choices form a tree. Here is the tree for `total` at 2, with `total` written as in [III.C](#iiic-cycles-and-running-totals), its base `[=>] : 0` on line 2 and its step on line 3, and `xs` holding the points for 0, 1 and 2 on lines 2, 3 and 4:
-
-```mermaid
-flowchart TD
-    a["total at 2 = 8<br/>total, line 3"] --> b["total at 1 = 4<br/>total, line 3"]
-    a --> c["xs at 2 = 4<br/>xs, line 4"]
-    b --> d["total at 0 = 3<br/>total, line 3"]
-    b --> e["xs at 1 = 1<br/>xs, line 3"]
-    d --> f["total at -1 = 0<br/>total, line 2: the base"]
-    d --> g["xs at 0 = 3<br/>xs, line 2"]
-```
-
-Each node is one call of `read`, with the line that won. The recursion stops at the one leaf where line 3's scope `[0_t =>]` no longer covers the coordinate and line 2 wins instead. The *upflow* query in [VII.F](#viif-queries) returns exactly this tree, so the explanation of a value costs no more than the value.
+Provenance is not a log kept beside the computation. It is the computation: every read is a choice of [winner](#g-winner), and the choices form a tree.
 
 ### VII.E. Architecture
 
@@ -1225,13 +1173,13 @@ A checker that used its own idea of precedence could disagree with the reader. H
 | `read` | winners, readings and provenance ([VII.D](#viid-how-a-reading-is-computed)), and cases over free names | built: [src/read.rs](src/read.rs) |
 | `diag` | one diagnostic structure, rendered as compiler text or as JSON | built: [src/diag.rs](src/diag.rs) |
 | `api` | the boundary for hosts: a JSON request in, a JSON response out ([docs/json.md](docs/json.md)) | built: [src/api.rs](src/api.rs) |
-| `check` | warnings, hints and info ([VII.G](#viig-diagnostics)) | planned |
+| `check` | warnings, hints and info ([VII.G](#viig-diagnostics)) | likely-typo warning built; others planned |
 | queries | upflow, downflow, read span, inverse, coverage, ever / never ([VII.F](#viif-queries)) | planned |
 
 `resolve`, a separate stage in the first design, became part of `desugar`: the core it produces already has every name resolved.
 
 * **Exact by default.** Readings are exact rationals. Floating point appears only inside the approximate native functions, and is labelled there.
-* **The host owns the budget.** The core never caps recursion on its own. The program that hosts it (the CLI, the workbench, a test) passes a step budget, and an exhausted budget is reported as *unfinished*.
+* **The host owns the budget.** The core never caps recursion on its own. The CLI accepts an explicit `--budget N`; without one it passes no budget, meaning unlimited. A budget counts reader steps, not arithmetic work or elapsed time, so one expensive exact calculation can still take a long time. An exhausted budget is reported as *unfinished*.
 * **Every node keeps its span.** Each token, entry and value records the byte range it came from, so diagnostics, provenance and the Unicode display all point at source text.
 * **Output is data.** Readings, diagnostics and the outline of a program serialize to JSON ([docs/json.md](docs/json.md)), so editors and other languages consume them without parsing text. Traces will follow when the queries do.
 
@@ -1239,33 +1187,19 @@ A checker that used its own idea of precedence could disagree with the reader. H
 
 Because every reading is a choice of winner, questions about a program are questions about winners. They are queries over the core, not separate analyses. The first is built; the rest are specified here and planned:
 
-| Query | Asks | Example | State |
-| --- | --- | --- | --- |
-| read | the value at a coordinate, and the line that supplied it | `total` at 2: 8, from line 3 | built: `isn json` |
-| upflow | everything a reading depends on | the tree in [VII.D](#viid-how-a-reading-is-computed) | planned |
-| downflow | every reading that depends on a line | editing `xs` line 3 changes `total` from 1 on | planned |
-| read span | which coordinates of one stream another ever reads | below | planned |
-| inverse | where a stream takes a value | `mode` is `descent` exactly where alt ≤ 40 | planned |
-| coverage | where a stream has a value | `level`: [0, 3] and [5, ∞] | planned |
-| ever / never | whether a stream can ever read a value | below | planned |
+| Query | Asks | State |
+| --- | --- | --- |
+| read | the value at a coordinate, and the line that supplied it | built: `isn json` |
+| upflow | everything a reading depends on | planned |
+| downflow | every reading that depends on a line | planned |
+| read span | which coordinates of one stream another ever reads | planned |
+| inverse | where a stream takes a value | planned |
+| coverage | where a stream has a value | planned |
+| ever / never | whether a stream can ever read a value | planned |
 
-*Ever / never* has three answers, never two. **Proven never**, when the scopes rule it out for every input. **Found**, with the coordinate and the provenance of the reading. **Unproven**, with the range that was checked. [VIII.I](#viiii-two-counters) shows that the general question has no algorithm, so the third answer cannot be designed away, and an unproven result is never presented as safe.
+*Ever / never* has three answers, never two. **Proven never**, when the scopes rule it out for every input. **Found**, with the coordinate and the provenance of the reading. **Unproven**, with the range that was checked.
 
-**A read span, on a real failure.** In December 1999, NASA lost the Mars Polar Lander. Its touchdown sensors produced false momentary signals when the landing legs deployed. The software recorded them as valid touchdown events, and when touchdown sensing was enabled, at about 40 m above the surface, it shut down the engines. NASA's review named this the probable cause ([NASA lesson 938](https://llis.nasa.gov/lesson/938)). In ISN:
-
-```isn
-touched() {
-    [=>] : 0,
-    [deploy_t =>] : touched(t - 1_t) + sig(t) - touched(t - 1_t)*sig(t),
-}
-
-engine() {
-    [=>] : 1,
-    [enable_t =>] : 1 - touched(t),
-}
-```
-
-`touched` latches: it is the *or* of its previous value and the sensor `sig` ([V.C](#vc-logic-as-arithmetic)). Ask for the read span of `sig` as seen by `engine` at `enable_t`. The answer is every coordinate from `enable_t` back toward `deploy_t`, one step of 1_t apart, so a transient sampled after leg deployment reaches the engine. Start the latch at `enable_t` instead of `deploy_t`, and the same query returns the single coordinate `enable_t`. The flaw is not hidden in control flow. It is a scope boundary on line 3, and a query points at it.
+**A read span, on a real failure.** In December 1999, NASA lost the Mars Polar Lander. Its touchdown sensors produced false momentary signals when the landing legs deployed. The software recorded them as valid touchdown events, and when touchdown sensing was enabled, at about 40 m above the surface, it shut down the engines. NASA's review named this the probable cause ([NASA lesson 938](https://llis.nasa.gov/lesson/938)).
 
 ### VII.G. Diagnostics
 
@@ -1274,12 +1208,12 @@ Every diagnostic follows one policy, and every one names a line and offers a fix
 | Severity | Means | Example | State |
 | --- | --- | --- | --- |
 | error | the text has no meaning | `2v` in the language; `-inf + inf` | built |
-| warning | the text has a meaning, but probably not the one intended | a declaration that never wins; a gap after the start | planned |
+| warning | the text has a meaning, but probably not the one intended | a likely typo; a declaration that never wins | likely typos built; others planned |
 | hint | a simpler spelling that provably reads the same | `[x_t => x_t + inf_t]` to `[x_t =>]` | planned |
 | info | a fact worth seeing | free inputs; a call that reads 1_t behind | planned |
 
 > [!NOTE]
-> Today the implementation reports errors only. Warnings, hints and info are specified below and are not built yet; until they are, no tool prints them.
+> Today the implementation reports errors and likely-typo warnings. Other warnings, hints and info are specified below but not yet emitted.
 
 **Errors before any read.** `isn check FILE` prints every error a file has before anything is read, and exits with 1 if there is one. The blocks below are its real output, and a test reproduces each:
 
@@ -1293,7 +1227,7 @@ error: `2v` is not a product in the language
   = note: juxtaposition belongs to the notation, not the language
   = help: write `2*v`
 ```
-<sub>Tested by [`vii_g_errors_before_any_read`](tests/readme.rs#L561-L567)</sub>
+<sub>Tested by [`vii_g_errors_before_any_read`](tests/readme.rs#L571-L577)</sub>
 
 ```text
 error: `a/2v` can be read two ways
@@ -1304,7 +1238,7 @@ error: `a/2v` can be read two ways
   |
   = help: write `a/(2*v)` or `(a/2)*v`
 ```
-<sub>Tested by [`vii_g_errors_before_any_read`](tests/readme.rs#L561-L567) · [`xi_a_the_toolchain`](tests/readme.rs#L632-L663)</sub>
+<sub>Tested by [`vii_g_errors_before_any_read`](tests/readme.rs#L571-L577) · [`xi_a_the_toolchain`](tests/readme.rs#L637-L668)</sub>
 
 ```text
 error: `a` is defined twice
@@ -1315,7 +1249,7 @@ error: `a` is defined twice
 2 | a: 2
   | ^ defined again here
 ```
-<sub>Tested by [`vii_g_errors_before_any_read`](tests/readme.rs#L561-L567)</sub>
+<sub>Tested by [`vii_g_errors_before_any_read`](tests/readme.rs#L571-L577)</sub>
 
 Each error has a stable code, which `isn json` returns beside the message:
 
@@ -1326,7 +1260,7 @@ Each error has a stable code, which `isn json` returns beside the message:
 | `juxtaposition` | a number followed by a name | `2v` |
 | `ambiguous-division` | a division followed by a juxtaposition | `a/2v` |
 | `tagged-definition` | a definition name with a subscript | `x_t: 1` ([II.B.3](#iib3-the-name-value-shorthand)) |
-| `reserved-name` | binding `t` or `progress` | `t: 1` |
+| `arrow-in-value` | `⇒` outside brackets | `[0_t => 2_t] : 0.6 => 1.0` |
 | `defined-twice` | two definitions of one name | `a: 1`, then `a: 2` |
 | `duplicate-input` | one input name used twice | `f(a, a)` |
 | `scoped-entry-in-block` | a scope inside a block value | `[0_t] : 1` inside `{` and `}` |
@@ -1343,7 +1277,7 @@ error: `-inf + inf` has no meaning
   |
   = note: -∞ + ∞ has no meaning
 ```
-<sub>Tested by [`vii_g_errors_found_by_a_read`](tests/readme.rs#L596-L605)</sub>
+<sub>Tested by [`vii_g_errors_found_by_a_read`](tests/readme.rs#L606-L615)</sub>
 
 ```text
 error: `f` is a number and cannot be called
@@ -1354,9 +1288,7 @@ error: `f` is a number and cannot be called
   |
   = note: to multiply, write `f*(a_t)`
 ```
-<sub>Tested by [`vii_g_errors_found_by_a_read`](tests/readme.rs#L596-L605)</sub>
-
-The second comes from `running` of [V.E](#ve-running-totals-and-windows), called as `running(xs(t), 0_t)`. That passes the number `xs(t)` where `running` expects the stream `xs`, so `f(a_t)` calls a number.
+<sub>Tested by [`vii_g_errors_found_by_a_read`](tests/readme.rs#L606-L615)</sub>
 
 **Planned.** The diagnostics that the checker will add are specified in full, as their output will look. They are folded, because no tool prints them yet.
 
@@ -1416,17 +1348,6 @@ warning: `burn` has no value after 5
   |             ^^^ the last scope ends here
   |
   = help: end with a scope that reaches inf_t, such as `[5_t =>] : 0`
-
-warning: `fallng` is a free name one edit from `falling`
- --> ball.isn:5:19
-  |
-1 | falling: -9.8*t
-  | ------- defined here
-...
-5 |         velocity: fallng,
-  |                   ^^^^^^ free name
-  |
-  = help: did you mean `falling`?
 
 warning: `undefined` as an endpoint makes coverage unknown
  --> patient.isn:3:13
@@ -1571,7 +1492,7 @@ If the reading finishes, its evaluation is a finite tree of reads. Numbers, keyw
 O = S_i \cap S_{i+1} \cap P.
 ```
 
-At every $`c \notin O`$, $`E`$ and $`E'`$ choose the same entry, and so does every same-coordinate read beneath it. A reading at $`c \notin O`$ can differ only through a read of the stream at some coordinate inside $`O`$. If $`O`$ is empty, $`E`$ and $`E'`$ read the same everywhere. Hence entries whose scopes are pairwise disjoint within $`P`$ may be written in any order.
+At every $`c \notin O`$, $`E`$ and $`E'`$ choose the same entry, and so does every same-coordinate read beneath it. A finished reading is unchanged when each read of the reordered stream avoids the overlap under that read's own parent. In particular, entries whose scopes are pairwise disjoint outright may be written in any order. Disjointness only within the initial parent is not enough: a shifted read can have a different parent.
 
 <details>
 <summary>Proof</summary>
@@ -1585,15 +1506,15 @@ The same holds for the prefix that a same-coordinate read sees. Let the winner b
 - If the winner is entry $`i`$, then entry $`i+1`$ does not cover $`c`$. In $`E'`$ the winner sits one place later, and its prefix gains entry $`i+1`$. That entry does not cover $`c`$, so both prefixes have the same covering entries in the same order.
 - If the winner is entry $`i+1`$, the argument is symmetric.
 
-Each reading at $`c`$ evaluates the same value expression. It can differ only if it reads the stream at some other coordinate $`c'`$, directly or through other streams; by the same argument, that read differs only if $`c' \in O`$.
+Each reading at $`c`$ evaluates the same value expression. Apply the same argument to each read of the reordered stream in its evaluation tree, using that read's own parent to form its overlap. If every such read avoids its overlap, the corresponding finished readings agree.
 
-If $`O = \varnothing`$, no such $`c'`$ exists, and induction on the evaluation tree gives equal readings everywhere. Any reordering is a sequence of adjacent swaps, as in bubble sort, and when scopes are pairwise disjoint within $`P`$ each of those swaps has $`O = \varnothing`$.
+If the scopes are pairwise disjoint outright, every such overlap is empty regardless of parent. Induction on the evaluation tree gives equal finished readings, and any reordering is a sequence of adjacent swaps. Disjointness only inside the initial $`P`$ does not establish this guard for a shifted read with another parent.
 
-For blocks, the segments that entries $`i`$ and $`i+1`$ contribute to $`F_k`$ lie inside $`S_i \cap P`$ and $`S_{i+1} \cap P`$. They overlap only within $`O`$, so the argument applies key by key. ∎
+For blocks, the segments that entries $`i`$ and $`i+1`$ contribute to $`F_k`$ lie inside $`S_i \cap P`$ and $`S_{i+1} \cap P`$. Their local winner is unchanged outside $`O`$; equality of the resulting key readings also requires the applicable read guard. ∎
 
 </details>
 
-**Lean.** [Swap.lean](proofs/IsnProofs/Swap.lean): `swap_same_entry`, `swap_read`, `swap_reads_iff`, `perm_reads_iff`, `swap_blockRead`. Within $`P`$, it proves that the same entries win in any order (`perm_same_entry`), and that a reading is unchanged when no read in it lands in $`O`$ (`swap_read`). Equal readings in any order (`perm_reads_iff`) are proved only for scopes disjoint outright. For blocks, the reading of each key may depend only on the entries covering $`c`$.
+**Lean.** [Swap.lean](proofs/IsnProofs/Swap.lean): `swap_same_entry`, `swap_read`, `swap_reads_iff`, `perm_reads_iff`, `swap_blockRead`. Within $`P`$, it proves that the same entries win in any order (`perm_same_entry`), and that a reading is unchanged when each read avoids the overlap under its own parent (`swap_read`). Equal readings in any order (`perm_reads_iff`) are proved for scopes disjoint outright. For blocks, the reading of each key may depend only on the entries covering $`c`$.
 
 ### VIII.D. Containment
 
@@ -1633,77 +1554,30 @@ Concatenation of sequences is associative: $`(E \mathbin{+\!\!+} F) \mathbin{+\!
 
 ### VIII.F. Hints preserve readings
 
-**Claim.** Each rewrite in the table in [VI](#vi-shorthands) changes no reading when its condition holds, and none of the conditions can be dropped. Merging two adjacent entries with the same value is the rewrite with two conditions, and one counterexample breaks each.
+**Claim.** Each rewrite in the table in [VI](#vi-shorthands) changes no reading when its condition holds.
 
-**A same-coordinate self-read.** Each pair below is the long form on the left and its merge on the right:
-
-<table>
-<tr>
-<td>
+**Same-coordinate self-reads.** Even adjacent entries with the same value
+cannot always be merged. At their shared endpoint, the later self-read can
+see the earlier entry:
 
 ```isn
-pair() {
+pair(c) {
     [⇒] : 7,
-    [0ₜ ⇒ 1ₜ] : pair(t) + 1,
-    [1ₜ ⇒ 2ₜ] : pair(t) + 1,
+    [0ₜ ⇒ 1ₜ] : pair(c) + 1,
+    [1ₜ ⇒ 2ₜ] : pair(c) + 1,
 }
 ```
-<sub>Tested by [`viii_f_the_merge_needs_both_conditions`](tests/readme.rs#L608-L619)</sub>
-
-</td>
-<td>
 
 ```isn
-merged() {
+merged(c) {
     [⇒] : 7,
-    [0ₜ ⇒ 2ₜ] : merged(t) + 1,
+    [0ₜ ⇒ 2ₜ] : merged(c) + 1,
 }
 ```
-<sub>Tested by [`viii_f_the_merge_needs_both_conditions`](tests/readme.rs#L608-L619)</sub>
 
-</td>
-</tr>
-</table>
-
-| at | `pair` | `merged` | why |
-| --- | --- | --- | --- |
-| 0.5 | 8 | 8 | one entry covers 0.5 in each, and it reads line 2 |
-| 1 | 9 | 8 | in `pair`, line 4 reads line 3, which reads line 2 |
-| 1.5 | 8 | 8 | line 3 of `pair` ends at 1, so line 4 reads line 2 |
-
-**Progress.** A transition `0 ⇒ 1` runs across its own entry's scope ([II.F](#iif-values)), so the length of the scope changes it:
-
-<table>
-<tr>
-<td>
-
-```isn
-split() {
-    [0ₜ ⇒ 1ₜ] : 0 ⇒ 1,
-    [1ₜ ⇒ 2ₜ] : 0 ⇒ 1,
-}
-```
-<sub>Tested by [`viii_f_the_merge_needs_both_conditions`](tests/readme.rs#L608-L619)</sub>
-
-</td>
-<td>
-
-```isn
-joined() {
-    [0ₜ ⇒ 2ₜ] : 0 ⇒ 1,
-}
-```
-<sub>Tested by [`viii_f_the_merge_needs_both_conditions`](tests/readme.rs#L608-L619)</sub>
-
-</td>
-</tr>
-</table>
-
-| at | `split` | `joined` | why |
-| --- | --- | --- | --- |
-| 0.5 | 0.5 | 0.25 | halfway through a scope of 1; a quarter of the way through a scope of 2 |
-| 1 | 0 | 0.5 | line 3 of `split` wins at 1 and starts again from 0 |
-| 1.5 | 0.5 | 0.75 | halfway through line 3 of `split`; three quarters of the way through `joined` |
+Read each stream with its coordinate as `c`: both read 8 at 0.5 and 1.5,
+but at 1 `pair(1)` reads 9 and `merged(1)` reads 8. A merge hint must
+prove that this difference cannot occur.
 
 <details>
 <summary>Proof</summary>
@@ -1714,28 +1588,21 @@ joined() {
 
 **Wrapper.** Let `velocity` be `[xₜ ⇒] : v`, called as `velocity(aₜ, v)` in a block entry with scope $`S`$ inside $`P`$. The call contributes to $`F_{\text{velocity}}`$ the scope $`[a, +\infty] \cap S \cap P`$ with value $`v`$. The shorthand `velocity: v` contributes $`[-\infty, +\infty] \cap S \cap P = S \cap P`$ with the same value. The two are equal exactly when $`S \cap P \subseteq [a, +\infty]`$: when $`a`$ lies at or before the start of $`S \cap P`$, or $`S \cap P`$ is empty. Inside `[xₜ ⇒ xₜ + 2ₜ]`, `velocity(xₜ + 1ₜ, falling)` has $`a = x + 1`$, so at $`x + 0.5`$ the call gives `{}` and the shorthand gives `{ velocity: falling }`.
 
-**Merge.** Replace entries $`i`$ and $`i+1`$, `[a ⇒ b] : v` and `[b ⇒ c] : v` with $`a \le b \le c`$, by one entry `[a ⇒ c] : v` at position $`i`$. Since $`[a, b] \cup [b, c] = [a, c]`$, the merged entry covers exactly what the pair covered. Later entries move up one place but keep their order. So at every coordinate, the winner is the same entry, or the merged entry where one of the pair won.
-
-The value $`v`$ is evaluated at the same coordinate, so it is the same unless it depends on which entry holds it. There are two ways it can:
-
-- through `progress`, which is measured across the entry's own scope, directly or in a call with inputs, which inherits that scope;
-- through a same-coordinate self-read, which sees the prefix before its entry. Entry $`i+1`$'s prefix contains entry $`i`$; the merged entry's prefix does not.
-
-Excluding both leaves equal readings. The counterexamples above show that each exclusion is needed. ∎
+∎
 
 </details>
 
-**Lean.** [Hints.lean](proofs/IsnProofs/Hints.lean): one theorem per row, `merge_reads_iff` for the merge, and `self_read_needed` and `progress_needed` for the counterexamples. `adjacency_needed` shows that the merge needs $`a \le b \le c`$, and `progress_through_call` that `progress` in a called stream counts. The catcher `[undefinedₜ]` is not modelled, and the wrapper is proved for a key reading that depends only on the entries covering $`c`$.
+**Lean.** [Hints.lean](proofs/IsnProofs/Hints.lean): one theorem per row. The catcher `[undefinedₜ]` is not modelled, and the wrapper is proved for a key reading that depends only on the entries covering $`c`$.
 
 ### VIII.G. Termination
 
-Let a stream read itself from an entry whose scope starts at a finite $`b`$. A **shifted** self-read moves a finite coordinate $`c`$ a fixed step $`\delta > 0`$ toward that start. It either reads at $`c - \delta`$, as `total` does, or calls a copy whose recursive scope starts at $`b + \delta`$, as `x(aₜ)` does in [III.B](#iiib-reading-behind-and-ahead). Either way, the distance $`c - b`$ shrinks by $`\delta`$. Define
+Let a stream read itself from an entry whose scope starts at a finite $`b`$. A **shifted** self-read moves a finite coordinate $`c`$ a fixed step $`\delta > 0`$ toward that start. It either reads at $`c - \delta`$ or calls a copy whose recursive scope starts at $`b + \delta`$, as `x(aₜ)` does in [III.B](#iiib-reading-behind-and-ahead). Either way, the distance $`c - b`$ shrinks by $`\delta`$. Define
 
 ```math
 \rho(c) = \max\left(0,\ \left\lfloor \frac{c - b}{\delta} \right\rfloor + 1\right).
 ```
 
-**Claim.** Suppose no cycle of reads passes through more than one stream, and in every stream, every self-read is either shifted, or made at the same coordinate from entry $`w`$, seeing only the first $`w - 1`$ entries. Then every read finishes. Every chain of nested self-reads has length at most $`(\rho(c) + 1)(n + 1)`$, where $`n`$ is the number of entries. When each self-read passes its value arguments unchanged, the memo also bounds the number of distinct self-reads by the same figure.
+**Claim.** Suppose no cycle of reads passes through more than one stream, and in every stream, every self-read is either shifted, or made at the same coordinate from entry $`w`$, seeing only the first $`w - 1`$ entries. Then every read finishes. Every chain of nested self-reads has length at most $`(\rho(c) + 1)(n + 1)`$, where $`n`$ is the number of entries. Whether the same bound holds for the number of distinct memoized self-reads, even with unchanged value arguments, remains open.
 
 <details>
 <summary>Proof</summary>
@@ -1749,17 +1616,15 @@ Both steps decrease the pair in lexicographic order. The pairs reachable from $`
 
 Each value expression contains finitely many reads, so the tree of reads below any read branches finitely. Every branch through self-reads is finite, as just shown. Every read of another stream finishes, by induction along the streams, which is possible because no cycle passes through two of them. A finitely branching tree whose branches are all finite is finite (König's lemma), so the read finishes.
 
-If value arguments never change, then $`\rho'`$ fixes the coordinate or the anchor, and $`u`$ the prefix. So each pair names one memo entry, and the memo evaluates each entry once. ∎
+This bounds the length of each chain, not the number of distinct memo entries. A memo key also depends on the stream's inputs, the read coordinate and the visible entry prefix. ∎
 
 </details>
 
-**Lean.** [Termination.lean](proofs/IsnProofs/Termination.lean): `terminates`, `chain_bound`, with steps of at least $`\delta`$ and with $`n`$ bounding the entries of every copy. The memo bound is not mechanised. `m_never` ($`b = -\infty`$) and `x_never` ($`c = +\infty`$) are reads that never finish, which is why $`b`$ and $`c`$ must be finite.
+**Lean.** [Termination.lean](proofs/IsnProofs/Termination.lean): `terminates`, `chain_bound`, with steps of at least $`\delta`$ and with $`n`$ bounding the entries of every copy. [MemoCounterexample.lean](proofs/IsnProofs/MemoCounterexample.lean) refutes the proposed distinct-query bound in the formal model; the model treats no-input calls differently from the reader and does not model its memo keys, so this is not a counterexample to the reader's bound. `m_never` ($`b = -\infty`$) and `x_never` ($`c = +\infty`$) are reads that never finish, which is why $`b`$ and $`c`$ must be finite.
 
-Four consequences shape the language:
+Two consequences shape the language:
 
 * **Moving away never finishes.** Suppose each call increases $`c - b`$, and no entry written after the recursive one covers part of its scope. Then the recursive entry wins everywhere in its scope, every read lands back inside it, and the base is never reached. This is the error in [III.B](#iiib-reading-behind-and-ahead), which the checker does not report yet. It depends on which side of the recursive scope the base lies, not on the sign of the shift. Without the second condition, a later entry can stop the chain, so no error is reported.
-* **Shrinking steps need a rest scope.** The anchors of `bounce` are $`1 + 2(1 - 2^{-m})`$, which approach 3. A read at 3 or later lies in every copy's recursive scope and passes infinitely many anchors, so no measure exists. This is why `drop` ends with `[3ₜ ⇒] : 0` ([III.D.5](#iiid5-accumulation)).
-* **Cycles through several streams need their own measure.** If `ping` reads `pong(t + 1ₜ)` and `pong` reads `ping(t + 1ₜ)`, neither stream reads itself, yet the pair never finishes ([III.D.4](#iiid4-chains-that-run-forever)). A loop at one coordinate is caught as an error ([III.D.3](#iiid3-loops-through-other-streams)). Any other cycle needs a measure across the whole cycle; without one, the step budget applies.
 * **Computed steps fall back to the budget.** When $`\delta`$ is computed during the read, as `2·v/g` is, the claim holds only given a positive lower bound on it. Without one, tools rely on the host's step budget ([VII.E](#viie-architecture)).
 
 ### VIII.H. Comparisons are exact
@@ -1787,28 +1652,42 @@ The closure $`\overline{U}`$ is the union of the closures of $`U`$'s intervals, 
 
 ### VIII.I. Two counters
 
-**Claim.** Without a step budget, ISN can simulate any two-counter machine. So no algorithm decides, for every stream, whether it ever reads *no value*.
+Without a step budget, ISN can simulate a two-counter machine. Consequently,
+there is no algorithm that decides for every stream whether it ever has no
+value.
 
-Take a machine with instructions $`1, \dots, h`$ and counters $`A`$ and $`B`$ starting at 0. Instruction $`h`$ is HALT. Every other instruction is either INC($`r`$, $`j`$), which adds 1 to counter $`r`$ and goes to $`j`$, or JZDEC($`r`$, $`j`$, $`k`$), which goes to $`j`$ if $`r`$ is 0 and otherwise subtracts 1 and goes to $`k`$. Using `zero` from [V.B](#vb-arithmetic-helpers), let
-
-```math
-\mathit{is}_i = \mathrm{zero}\big((q(t - 1_t) - i)_t\big), \qquad z_r = \mathrm{zero}\big(r(t - 1_t)_t\big).
-```
+Number a machine's instructions from 1 to `h`, with `h` the absorbing HALT
+instruction. Each other instruction either increments a counter and jumps, or
+tests a counter for zero, jumping on zero and otherwise decrementing and
+jumping. `Q`, `ΔA` and `ΔB` below are the machine-specific instruction
+transition and counter changes:
 
 ```isn
 q() {
-    [⇒] : 1,
-    [1ₜ ⇒] : Q,
+    [⇒] : state_q(0ₜ),
 }
 
 a() {
-    [⇒] : 0,
-    [1ₜ ⇒] : a(t - 1ₜ) + ΔA,
+    [⇒] : state_a(0ₜ),
 }
 
 b() {
+    [⇒] : state_b(0ₜ),
+}
+
+state_q(xₜ) {
+    [⇒] : 1,
+    [xₜ + 1ₜ ⇒] : Q(xₜ),
+}
+
+state_a(xₜ) {
     [⇒] : 0,
-    [1ₜ ⇒] : b(t - 1ₜ) + ΔB,
+    [xₜ + 1ₜ ⇒] : state_a(xₜ + 1ₜ) + ΔA(xₜ),
+}
+
+state_b(xₜ) {
+    [⇒] : 0,
+    [xₜ + 1ₜ ⇒] : state_b(xₜ + 1ₜ) + ΔB(xₜ),
 }
 
 gap_at_h() {
@@ -1816,42 +1695,21 @@ gap_at_h() {
 }
 
 probe() {
-    [⇒] : gap_at_h(q(t)ₜ),
+    [⇒] : gap_at_h(qₜ),
 }
 ```
-<sub>Tested by [`viii_i_the_two_counter_streams_are_the_ones_the_demos_run`](tests/readme.rs#L622-L629)</sub>
 
-$`Q`$ sums one term per instruction $`i`$:
+The base entries give instruction 1 and counters 0. Advancing an anchor
+by one reads the previous state at the current coordinate. The
+machine-specific transitions implement each instruction, so induction gives
+the machine's state after `n` steps at coordinate `n`. `probe` has a value
+before HALT and a gap once HALT is reached. A decision procedure for whether
+that gap ever occurs would therefore decide two-counter-machine halting.
 
-| Instruction $`i`$ | Term of $`Q`$ |
-| --- | --- |
-| INC($`r`$, $`j`$) | $`\mathit{is}_i \cdot j`$ |
-| JZDEC($`r`$, $`j`$, $`k`$) | $`\mathit{is}_i \cdot (z_r \cdot j + (1 - z_r) \cdot k)`$ |
-| HALT | $`\mathit{is}_h \cdot h`$ |
-
-$`\Delta A`$ adds $`\mathit{is}_i`$ for each INC($`A`$, ·) and subtracts $`\mathit{is}_i \cdot (1 - z_A)`$ for each JZDEC($`A`$, ·, ·). $`\Delta B`$ does the same for $`B`$.
-
-<details>
-<summary>Proof</summary>
-
-By induction on whole $`m`$, $`q(m)`$, $`a(m)`$ and $`b(m)`$ are the machine's instruction and counters after $`m`$ steps.
-
-**Base.** `[1ₜ ⇒]` does not cover 0, so $`q(0) = 1`$ and $`a(0) = b(0) = 0`$.
-
-**Step.** For $`m \ge 1`$, $`q(m - 1)`$ is a whole number in $`1, \dots, h`$, so exactly one $`\mathit{is}_i`$ reads 1 and every other reads 0. $`z_r`$ reads 1 exactly when counter $`r`$ is 0. So $`Q`$ is the next instruction, $`\Delta A`$ and $`\Delta B`$ are the counters' changes, and HALT holds $`q`$ at $`h`$.
-
-At a coordinate $`t`$ that is not whole, each read steps back by 1 until it lands in $`[0, 1)`$, where the bases answer. So $`q(t) = q(\lfloor t \rfloor)`$. Every read at a finite coordinate finishes, by [VIII.G](#viiig-termination) with $`\delta = 1`$.
-
-`gap_at_h` has a value only at coordinates up to $`h - 1`$. So `probe` has no value at $`t`$ exactly when $`q(t) = h`$, that is, when the machine has halted within $`\lfloor t \rfloor`$ steps. Asking whether `probe` ever reads *no value* is asking whether the machine halts. For two-counter machines that question is undecidable (Minsky, 1967). ∎
-
-</details>
-
-**Lean.** [TwoCounters.lean](proofs/IsnProofs/TwoCounters.lean): `simulation`, `probe_noval_iff` and `probe_ever_noval_iff`, at finite coordinates, for these streams written as Lean terms rather than parsed. Minsky's theorem is cited, not mechanised.
-
-The same move states open problems. A stream that steps the Collatz map from $`n`$ and reads *no value* on reaching 1 does so for every $`n`$ exactly when the Collatz conjecture holds. This is why *ever / never* in [VII.F](#viif-queries) has a third answer, *unproven*.
-
-**Run.** [two_counters_halts.isn](examples/two_counters_halts.isn) writes this construction for a machine that sets $`A`$ to 3, moves it into $`B`$ one unit at a time and halts after 10 steps. `q`, `a` and `b` match a direct simulation, and `probe` reads 0 before step 10 and *no value* from step 10 on. [two_counters_runs.isn](examples/two_counters_runs.isn) is a machine that never halts. It matches the simulation for 100 steps, and a search for its halting step, written in ISN, ends *unfinished* when the budget runs out, never with a wrong answer. [collatz.isn](examples/collatz.isn) is the Collatz stream. Every start from 1 to 1000 reaches 1 in the number of steps a direct computation gives; the longest, from 871, takes 178. Beyond 1000 the answer is *unproven*. For now the test says so, because the *ever / never* query is not built.
-<sub>Tested by [`two_counters_halting_machine`](tests/demos.rs#L135-L156) · [`two_counters_machine_that_runs`](tests/demos.rs#L168-L198) · [`collatz_every_start_up_to_the_horizon_reaches_one`](tests/demos.rs#L228-L274)</sub>
+The complete [halting](examples/two_counters_halts.isn) and
+[running](examples/two_counters_runs.isn) examples supply the missing
+transitions. Their tests compare finite traces against an independent machine
+simulation. An exhausted read budget does not prove nontermination.
 
 ### VIII.J. Static checks are exact
 
@@ -1908,14 +1766,12 @@ ISN wins no single row. What it attempts is the combination: one text that is re
 * **Rate laws are approximate unless solved.** Nesting carries state between scopes exactly, but the motion inside each scope comes from its formula. A law with no known closed form is approximated piece by piece, and someone has to choose the width of the pieces.
 * **Accumulation needs a rest scope.** Zeno behaviour never finishes without one ([VIII.G](#viiig-termination)). The core will not iterate, solve or cap recursion on its own.
 * **Same-instant feedback is rejected.** Algebraic loops are errors. Solving them belongs in a library.
-* **Look-back can be expensive.** A read at *t* may walk back to its base. The memo shares that work across reads, but one cold read of `total` at 10⁶ makes about 10⁶ reads. Only the flight profile bounds it ([VII.H](#viih-profiles)).
 * **Conflicting requirements are settled silently.** Overlapping scopes are settled by order. That is the point of ISN, but when two requirements disagree, it hides the disagreement. The requirements profile makes it an error.
 * **One behaviour, not a set.** A stream describes one behaviour for each binding of its inputs. Nondeterminism, and reasoning over every possible behaviour, as reachability analysis does for hybrid automata, go only as far as free names reach.
 * **One axis.** Several progressions are written as streams with value inputs, such as a family `star(k)` read over a list's coordinates ([V.F](#vf-lists-and-families)). There is no second subscript.
-* **Some questions have no general answer.** Whether a stream ever reaches a gap is undecidable ([VIII.I](#viiii-two-counters)). The planned *ever / never* query checks up to a horizon and says so.
 * **Units are only symbols.** They multiply, cancel and convert, but there are no dimension types, and `m` for metre collides with `m` for mass.
 * **Readability is unmeasured.** The motivation is that placement is easier to read than conditional logic. That has not been tested, nor has the scale at which dense, industrial descriptions bring the friction back.
-* **Errors only, so far.** The reader, `isn check` and `isn json` are built, and the readings in this document that a test reads are linked to it. Warnings, hints, info and the queries are specified, not built, so the parts that describe them are specification only ([XI](#xi-ecosystem-and-roadmap)).
+* **Diagnostics are partial.** The reader, `isn check`, `isn read` and `isn json` are built, and the readings in this document that a test reads are linked to it. Likely-typo warnings are built; other warnings, hints, info and the queries remain specified rather than built ([XI](#xi-ecosystem-and-roadmap)).
 
 <sub>[← IX. Related work](#ix-related-work) · [↑ contents](#contents) · [XI. Ecosystem and roadmap →](#xi-ecosystem-and-roadmap)</sub>
 
@@ -1933,7 +1789,7 @@ flowchart LR
 
 | Project | Holds | Builds on | State |
 | --- | --- | --- | --- |
-| `umayl/isn`, this one | the specification, [grammar](isn.ebnf), reference implementation in Rust, and proofs | nothing | **built:** parser, desugarer, reader, `isn check` and `isn json`<br>**planned:** warnings, hints and info; the queries of [VII.F](#viif-queries) |
+| `umayl/isn`, this one | the specification, [grammar](isn.ebnf), reference implementation in Rust, and proofs | nothing | **built:** parser, desugarer, reader, `isn check`, `isn read`, `isn json`, `isn lsp`, likely-typo warnings<br>**planned:** other warnings, hints and info; the queries of [VII.F](#viif-queries) |
 | `umayl/visn` | views written in ISN's own syntax | `isn` | **built:** the vocabulary of keys and marks, `visn scene` and the scene format, tested on every example in its documentation<br>**planned:** edits on the drawing that flow back to the text, the built-in views Lanes and Orbit, and drags that write back through known inverses |
 | `umayl/isn-workbench` | an editor and inspector: Flutter over the Rust core | `isn`, `visn` | planned |
 | `umayl/vscode-isn` | the Visual Studio Code extension: highlighting first, then a language server | `isn` | **built:** the TextMate grammar and highlighting, tested on every program in this document<br>**planned:** semantic tokens and hovers from the core, then `isn lsp` over the same boundary as `isn json` |
@@ -1943,27 +1799,37 @@ The [roadmap](ROADMAP.md) lists every task, the test that closes it and what is 
 
 ### XI.A. The toolchain
 
-The reference implementation is a Rust library and a command-line tool with two commands. Run alone, the tool says so:
+The reference implementation is a Rust library and a command-line tool with four commands. Run alone, the tool says so:
 
 ```text
 usage: isn check FILE
+       isn read FILE EXPR --at T [--budget N] [--bind NAME=VALUE]
        isn json < REQUEST
+       isn lsp
        isn --help | --version
 ```
-<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L632-L663)</sub>
+<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L637-L668)</sub>
 
 | Command | Does | Exits with |
 | --- | --- | --- |
 | `isn check FILE` | prints every error found before a read, in the format of [VII.G](#viig-diagnostics) | 0 with none, 1 with some, 2 if the file cannot be read |
+| `isn read FILE EXPR --at T [--budget N] [--bind NAME=VALUE]` | reads `EXPR` at `T` and prints the reading with source or binding provenance where available; `--bind` supplies free names and cannot replace definitions; `--budget` sets a nonnegative step limit independently for evaluating `T` and reading `EXPR` | 0 with a non-error reading, including unfinished; 1 with diagnostics or an error anywhere in the reading, including a case or block field; 2 for an invalid command or unreadable file |
 | `isn json < REQUEST` | answers one JSON request on standard input with one JSON response on standard output | 0 whenever it answers, even with errors; 2 if the request cannot be read |
+| `isn lsp` | serves editor requests over standard input and output ([setup](docs/lsp.md)) | 0 after shutdown and exit; 1 on an unclean exit or transport error |
 | `isn --help`, `isn --version` | prints the usage above, or the version | 0 |
+
+An error inside one branch of `cases`, or one keyed field of a block, still makes the read fail with status 1. *Unfinished* is different: it is a reading outcome, not an error, so it has status 0.
+
+The CLI does not yet print the dependency tree behind a composite expression: for example, `speed + 1` can read a bound `speed` without showing that binding as provenance.
+
+Without `--budget`, the CLI passes no limit and the read is unbounded. A step limit does not bound arithmetic work or elapsed time: a single exact calculation can still take a long time ([VII.E](#viie-architecture)).
 
 A request holds a program, a value to read and a coordinate to read it at. Here is `signal` from [II.B](#iib-streams-and-scopes), read at 3:
 
 ```json
 {"source": "signal() {\n    [⇒] : 0,\n    [0ₜ ⇒ 5ₜ] : 1,\n    [3ₜ] : 2,\n}\n", "query": "signal", "at": "3"}
 ```
-<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L632-L663)</sub>
+<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L637-L668)</sub>
 
 ```json
 {
@@ -1977,9 +1843,9 @@ A request holds a program, a value to read and a coordinate to read it at. Here 
   "display": "2"
 }
 ```
-<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L632-L663)</sub>
+<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L637-L668)</sub>
 
-The reading is 2, and `from` is its provenance: line 4, the point `[3ₜ] : 2`. A host draws, checks or links back to the source from this alone. [docs/json.md](docs/json.md) specifies every field, every kind of reading and value, the optional `budget` and `outline`, and the Rust API beneath the JSON. Today `diagnostics` holds errors only ([VII.G](#viig-diagnostics)).
+The reading is 2, and `from` is its provenance: line 4, the point `[3ₜ] : 2`. A host draws, checks or links back to the source from this alone. [docs/json.md](docs/json.md) specifies every field, every kind of reading and value, the optional `budget` and `outline`, and the Rust API beneath the JSON. `diagnostics` includes errors and warnings ([VII.G](#viig-diagnostics)).
 
 ### XI.B. VISN
 
@@ -1989,10 +1855,10 @@ A view is an ISN stream whose keys are visual. VISN adds a vocabulary, not synta
 mint: { r: 0.6, g: 1, b: 0.8 }
 red: { r: 1, g: 0, b: 0 }
 
-ball_view(xₜ) {
+ball_view(xₜ, position) {
     [⇒] : {
         mark: dot,
-        y: height(t),
+        y: height(position),
         fill: mint,
     },
     [xₜ + 2ₜ] : {
@@ -2000,17 +1866,16 @@ ball_view(xₜ) {
     },
 }
 ```
-<sub>Tested by [`xi_b_visn`](tests/readme.rs#L666-L673)</sub>
 
-| at | `ball_view(0ₜ)` |
+| at | `ball_view(0ₜ, at)` |
 | --- | --- |
 | 1 | `{ mark: dot, y: height(1), fill: { r: 0.6, g: 1, b: 0.8 } }` |
 | 2 | `{ mark: dot, y: height(2), fill: { r: 1, g: 0, b: 0 } }` |
 | 3 | `{ mark: dot, y: height(3), fill: { r: 0.6, g: 1, b: 0.8 } }` |
 
-The dot turns red for the one instant of impact. Per-key precedence keeps its position and its shape: the point overrides `fill` and nothing else. Until a model binds `height`, it stays a free name, and the view still reads. `mint` and `red` are ordinary bindings, because VISN knows no colour names: a fill is a block `{ r, g, b }` in sRGB, each channel from 0 to 1, and a fade is a path inside each channel. The keys are `mark` (`dot`, `line` or `text`), `x`, `y`, `z`, `x2`, `y2`, `z2`, `size`, `fill` and `text`. A view is read, traced and checked by the same rules as any stream, so a mark that never appears is a declaration that never wins.
+The dot turns red for the one instant of impact. Per-key precedence keeps its position and its shape: the point overrides `fill` and nothing else. The caller passes the position explicitly. `mint` and `red` are ordinary bindings, because VISN knows no colour names: a fill is a block `{ r, g, b }` in sRGB, each channel from 0 to 1. The keys are `mark` (`dot`, `line` or `text`), `x`, `y`, `z`, `x2`, `y2`, `z2`, `size`, `fill` and `text`. A view is read, traced and checked by the same rules as any stream, so a mark that never appears is a declaration that never wins.
 
-`visn scene`, in [umayl/visn](https://github.com/umayl/visn), reads a view at a coordinate and writes a scene: the marks, each key's number, colour or text, and the line that won it. A renderer draws the scene without knowing ISN. A key the view leaves out, like `x` and `size` here, is recorded as absent and never invented: the ball uses one dimension, and the theme sizes the dot. [docs/scene.md](https://github.com/umayl/visn/blob/main/docs/scene.md) specifies the format, and its tests send every example in it again.
+`visn scene`, in [umayl/visn](https://github.com/umayl/visn), reads a view at a coordinate and writes a scene: the marks, each key's number, colour or text, and the line that won it. A renderer draws the scene without knowing ISN. A key the view leaves out is recorded as absent and never invented. [docs/scene.md](https://github.com/umayl/visn/blob/main/docs/scene.md) specifies the format, and its tests send every example in it again.
 
 ### XI.C. The workbench
 
@@ -2026,7 +1891,7 @@ The workbench is planned. It is where the queries in [VII.F](#viif-queries) beco
 
 ### XI.D. Editor support
 
-Editor support lives in `umayl/vscode-isn`. Its TextMate grammar is built: it highlights both spellings, and its tests run it over every program in this document. The isn-lang.org highlighter will use the same grammar, and so can GitHub once `.isn` files are common enough. A grammar sees only tokens, so it cannot tell a free name from an input where they are used, or report an error. The rest comes next. Semantic tokens and hovers go into the core's JSON boundary, which the workbench's editor uses too, and `isn lsp` only translates the Language Server Protocol to that boundary. Every squiggle and hover comes from the Rust core, so an editor shows exactly what `isn check` prints and never runs a second idea of the language.
+Editor support lives in `umayl/vscode-isn`. Its TextMate grammar is built: it highlights both spellings, and its tests run it over every program in this document. The isn-lang.org highlighter will use the same grammar, and so can GitHub once `.isn` files are common enough. A grammar sees only tokens, so it cannot tell a free name from an input where they are used, or report an error. Semantic tokens, hover and definition are also available through the core's JSON boundary, and `isn lsp` translates the Language Server Protocol to that boundary. Dynamic hover requires an explicitly selected coordinate; see [setup](docs/lsp.md). The language server does not implement a second idea of the language.
 
 ### XI.E. Benchmarks
 
@@ -2052,7 +1917,7 @@ Each term links here from its first use in the text. The last column is where th
 | Term | Meaning | Defined in |
 | --- | --- | --- |
 | <a id="g-axis"></a>**axis** | The one line every value lives on, written *t*. Usually time, but any progression will do. | [II.A](#iia-one-axis) |
-| <a id="g-coordinate"></a>**coordinate** | A position on the axis, tagged with ₜ: `2ₜ` is a coordinate, `2` is a number. Inside a value, a bare `t` is the coordinate being read. | [II.A](#iia-one-axis) |
+| <a id="g-coordinate"></a>**coordinate** | A position on the axis, tagged with ₜ: `2ₜ` is a coordinate, `2` is a number. | [II.A](#iia-one-axis) |
 | <a id="g-stream"></a>**stream** | A name, optional inputs and a body of entries. It holds no state, and produces a value only when it is read. | [II.B](#iib-streams-and-scopes) |
 | <a id="g-entry"></a>**entry** | One line of a body: a scope, a colon and a value, such as `[0ₜ ⇒ 5ₜ] : 1`. | [II.B](#iib-streams-and-scopes) |
 | <a id="g-scope"></a>**scope** | Where an entry applies: a span or a point. | [II.B](#iib-streams-and-scopes) |
@@ -2073,7 +1938,7 @@ Each term links here from its first use in the text. The last column is where th
 | <a id="g-free-name"></a>**free name** | A name defined nowhere, such as `falling`. A reading keeps it as a symbol until something binds it. | [IV](#iv-free-names-and-units) |
 | <a id="g-list"></a>**list** | A stream of points over an index. There are no variadic arguments. | [II.B.4](#iib4-lists) |
 | <a id="g-base"></a>**base** | An entry that ends a chain of reads: it answers without reading the stream again. | [III.D.2](#iiid2-missing-bases) |
-| <a id="g-unfinished"></a>**unfinished** | The reading of a chain of reads that outran its step budget. Not a value, and not an error. | [III.D.4](#iiid4-chains-that-run-forever) |
+| <a id="g-unfinished"></a>**unfinished** | The reading of a chain of reads that outran its step budget. Not a value, and not an error. | [III.D](#iiid-what-never-finishes) |
 | <a id="g-budget"></a>**budget** | The number of read steps the host allows one reading. The core never sets it. | [VII.E](#viie-architecture) |
 | <a id="g-desugaring"></a>**desugaring** | Rewriting each shorthand into the core forms: scopes and values only. | [VII.C](#viic-desugaring) |
 | <a id="g-query"></a>**query** | A question asked of the winners: a reading, a trace, a gap check. | [VII.F](#viif-queries) |

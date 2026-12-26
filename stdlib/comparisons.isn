@@ -1,0 +1,28 @@
+// Comparison streams in ordinary ISN. Include this file in a program to use them.
+// The coordinate being read is compared with the caller-supplied bound.
+// below(bound) means <=, under(bound) means <,
+// above(bound) means >=, and over(bound) means >.
+// Read under(bound) at the coordinate to compare. Like other streams with
+// inputs, it is read at the caller's coordinate.
+
+below(bound) {
+    [⇒] : 0,
+    [⇒ boundₜ] : 1,
+}
+
+under(bound) {
+    [⇒] : 0,
+    [⇒ boundₜ] : 1,
+    [boundₜ] : 0,
+}
+
+above(bound) {
+    [⇒] : 0,
+    [boundₜ ⇒] : 1,
+}
+
+over(bound) {
+    [⇒] : 0,
+    [boundₜ ⇒] : 1,
+    [boundₜ] : 0,
+}

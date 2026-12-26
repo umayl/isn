@@ -1,6 +1,6 @@
 //! Numbers: exact rationals, ±∞, and approximate values from native functions.
 
-use num_bigint::BigInt;
+use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::{One, Signed, ToPrimitive, Zero};
@@ -110,6 +110,18 @@ impl Num {
             Num::Exact(r) => r.is_zero(),
             Num::Approx(x) => *x == 0.0,
             _ => false,
+        }
+    }
+
+    /// Floors finite values without rounding exact rationals through floating point.
+    pub fn floor(&self) -> Result<Num, NumError> {
+        match self {
+            Num::Exact(r) => Ok(Num::Exact(BigRational::from_integer(
+                r.numer().div_floor(r.denom()),
+            ))),
+            Num::Approx(x) => Num::from_f64(x.floor()),
+            Num::PosInf => Ok(Num::PosInf),
+            Num::NegInf => Ok(Num::NegInf),
         }
     }
 
@@ -310,19 +322,67 @@ fn format_f64(x: f64) -> String {
 }
 
 fn ratio_to_f64(r: &BigRational) -> f64 {
-    if let (Some(n), Some(d)) = (r.numer().to_f64(), r.denom().to_f64()) {
-        if n.is_finite() && d.is_finite() && d != 0.0 {
-            return n / d;
-        }
+    let numerator = r.numer().magnitude();
+    let denominator = r.denom().magnitude();
+    if numerator.is_zero() {
+        return 0.0;
     }
-    let shift = r.numer().bits() as i64 - r.denom().bits() as i64;
-    let scaled = if shift > 0 {
-        r / BigRational::from_integer(BigInt::one() << (shift as usize))
+
+    let sign = if r.numer().is_negative() {
+        1u64 << 63
     } else {
-        r * BigRational::from_integer(BigInt::one() << ((-shift) as usize))
+        0
     };
-    let base = scaled.numer().to_f64().unwrap_or(0.0) / scaled.denom().to_f64().unwrap_or(1.0);
-    base * 2f64.powi(shift as i32)
+    let mut exponent = numerator.bits() as i64 - denominator.bits() as i64;
+    let below_candidate = if exponent >= 0 {
+        numerator < &(denominator << exponent as usize)
+    } else {
+        &(numerator << (-exponent) as usize) < denominator
+    };
+    if below_candidate {
+        exponent -= 1;
+    }
+
+    if exponent > 1023 {
+        return f64::from_bits(sign | (0x7ffu64 << 52));
+    }
+
+    let bits = if exponent < -1022 {
+        let significand = rounded_quotient(numerator << 1074usize, denominator.clone());
+        significand
+            .to_u64()
+            .expect("subnormal significand fits in u64")
+    } else {
+        let shift = 52 - exponent;
+        let (scaled_numerator, scaled_denominator) = if shift >= 0 {
+            (numerator << shift as usize, denominator.clone())
+        } else {
+            (numerator.clone(), denominator << (-shift) as usize)
+        };
+        let mut significand = rounded_quotient(scaled_numerator, scaled_denominator);
+        if significand.bits() > 53 {
+            significand >>= 1usize;
+            exponent += 1;
+        }
+        if exponent > 1023 {
+            return f64::from_bits(sign | (0x7ffu64 << 52));
+        }
+        let significand = significand
+            .to_u64()
+            .expect("normal significand fits in u64");
+        (((exponent + 1023) as u64) << 52) | (significand - (1u64 << 52))
+    };
+    f64::from_bits(sign | bits)
+}
+
+fn rounded_quotient(numerator: BigUint, denominator: BigUint) -> BigUint {
+    let (mut quotient, remainder) = numerator.div_rem(&denominator);
+    match (remainder << 1usize).cmp(&denominator) {
+        Ordering::Greater => quotient += BigUint::one(),
+        Ordering::Equal if quotient.is_odd() => quotient += BigUint::one(),
+        _ => {}
+    }
+    quotient
 }
 
 /// Terminating decimal expansion when the denominator has only factors 2 and 5.
@@ -412,9 +472,109 @@ mod tests {
     }
 
     #[test]
+    fn floor_is_exact_for_finite_rationals() {
+        let third = BigInt::from(3);
+        assert_eq!(
+            Num::Exact(BigRational::new(7.into(), third.clone())).floor().unwrap(),
+            Num::int(2)
+        );
+        assert_eq!(
+            Num::Exact(BigRational::new((-7).into(), third)).floor().unwrap(),
+            Num::int(-3)
+        );
+
+        let scale = BigInt::from(10).pow(400);
+        let above_large_integer = BigRational::new(&scale * 3 + 1, BigInt::from(3));
+        assert_eq!(
+            Num::Exact(above_large_integer).floor().unwrap(),
+            Num::Exact(BigRational::from_integer(scale))
+        );
+    }
+
+    #[test]
+    fn floor_preserves_approximation_and_infinities() {
+        assert_eq!(Num::Approx(-1.25).floor().unwrap(), Num::Approx(-2.0));
+        assert_eq!(Num::Approx(-0.0).floor().unwrap(), Num::Approx(-0.0));
+        assert_eq!(Num::PosInf.floor().unwrap(), Num::PosInf);
+        assert_eq!(Num::NegInf.floor().unwrap(), Num::NegInf);
+        assert_eq!(Num::Approx(f64::NAN).floor(), Err(NumError::NotANumber));
+    }
+
+    #[test]
     fn display() {
         assert_eq!(n("3.675").to_string(), "3.675");
         assert_eq!(Num::Exact(BigRational::new(1.into(), 3.into())).to_string(), "1/3");
         assert_eq!(n("8967").div(&n("81920000000")).unwrap().decimal(), "0.00000010946044921875");
+    }
+
+    #[test]
+    fn exact_rationals_round_once_even_when_both_parts_are_huge() {
+        let ten = BigInt::from(10);
+        let scale = ten.pow(500);
+        let huge = BigRational::new(
+            BigInt::from(606) * &scale + 1,
+            BigInt::from(1000) * scale + 1,
+        );
+        assert_eq!(ratio_to_f64(&huge).to_bits(), 0.606f64.to_bits());
+
+        let regression = BigRational::new(
+            BigInt::from(709_379_468_099_541_889u64),
+            BigInt::from(643_593_982_513_696_238u64),
+        );
+        assert_eq!(
+            ratio_to_f64(&regression).to_bits(),
+            1.1022158183159299f64.to_bits()
+        );
+
+        let almost_one = BigRational::new(ten.pow(400) + 1, ten.pow(400));
+        assert_eq!(ratio_to_f64(&almost_one), 1.0);
+        let sqrt_four = n("4").pow(&n("0.5")).unwrap();
+        assert_eq!(
+            Num::Exact(almost_one).add(&sqrt_four).unwrap().to_f64(),
+            3.0
+        );
+    }
+
+    #[test]
+    fn exact_rational_rounding_handles_ties_and_subnormals() {
+        let two_53 = BigInt::one() << 53usize;
+        let halfway_above_one = BigRational::new(&two_53 + 1, two_53.clone());
+        let halfway_above_odd = BigRational::new(&two_53 + 3, two_53);
+        assert_eq!(ratio_to_f64(&halfway_above_one).to_bits(), 1.0f64.to_bits());
+        assert_eq!(
+            ratio_to_f64(&halfway_above_odd).to_bits(),
+            (1.0f64.to_bits() + 2)
+        );
+
+        let two_1074 = BigInt::one() << 1074usize;
+        assert_eq!(
+            ratio_to_f64(&BigRational::new(1.into(), two_1074.clone())).to_bits(),
+            1
+        );
+        assert_eq!(
+            ratio_to_f64(&BigRational::new(1.into(), BigInt::one() << 1075usize)).to_bits(),
+            0
+        );
+        assert_eq!(
+            ratio_to_f64(&BigRational::new(3.into(), BigInt::one() << 1075usize)).to_bits(),
+            2
+        );
+        let halfway_to_min_normal =
+            BigRational::new((BigInt::one() << 53usize) - 1, BigInt::one() << 1075usize);
+        assert_eq!(ratio_to_f64(&halfway_to_min_normal).to_bits(), 1u64 << 52);
+    }
+
+    #[test]
+    fn exact_rational_rounding_handles_overflow_and_sign() {
+        let max_finite = BigRational::from_integer(((BigInt::one() << 53usize) - 1) << 971usize);
+        assert_eq!(ratio_to_f64(&max_finite), f64::MAX);
+
+        let overflow_tie =
+            BigRational::from_integer((BigInt::one() << 1024usize) - (BigInt::one() << 970usize));
+        assert_eq!(ratio_to_f64(&overflow_tie), f64::INFINITY);
+        assert_eq!(ratio_to_f64(&(-overflow_tie)), f64::NEG_INFINITY);
+
+        let negative_tiny = BigRational::new(-BigInt::one(), BigInt::one() << 1075usize);
+        assert_eq!(ratio_to_f64(&negative_tiny).to_bits(), 1u64 << 63);
     }
 }

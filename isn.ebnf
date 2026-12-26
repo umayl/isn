@@ -1,19 +1,21 @@
 /* ISN grammar, in W3C EBNF notation (https://www.w3.org/TR/xml/#sec-notation).
    This file is the source of truth; README section VII.B shows the same text.
    The lexer maps Unicode aliases to ASCII tokens before parsing.
-   Whitespace and comments may appear between any two tokens. */
+   Spaces and comments are trivia. A line feed ends a top-level binding only outside
+   brackets. A line feed before `(` prevents a postfix call; the separate `NAME args`
+   block-entry form is not subject to that rule. */
 
 file     ::= item*
 item     ::= stream | binding
-stream   ::= NAME params? body
-binding  ::= NAME ':' value
+stream   ::= NAME TAG* params? body
+binding  ::= NAME TAG* params? ':' value
 
 params   ::= '(' ( param ( ',' param )* ','? )? ')'
-param    ::= NAME TAG?
+param    ::= NAME TAG*
 
 body     ::= '{' ( entry ( ',' entry )* ','? )? '}'
 entry    ::= scope ':' value
-           | NAME ':' value
+           | NAME TAG* ':' value
            | NAME args
 
 scope    ::= '[' ( sum ( '=>' sum? )? | '=>' sum? ) ']'
@@ -22,16 +24,24 @@ value    ::= sum ( '=>' sum )?
 sum      ::= product ( ( '+' | '-' ) product )*
 product  ::= unary ( ( '*' | '/' ) unary )*
 unary    ::= '-' unary | power
-power    ::= postfix ( '^' unary )?
-postfix  ::= primary ( args | TAG )*
+power    ::= postfix ( '^' unary | superscript-power )?
+postfix  ::= primary ( postfix-call | TAG )*
+postfix-call ::= args               /* `(` must not have a line feed before it */
 args     ::= '(' ( value ( ',' value )* ','? )? ')'
 primary  ::= NUMBER | NAME | 'inf' | 'undefined' | '(' value ')' | body
 
 NUMBER   ::= DIGIT+ ( '.' DIGIT+ )? ( [eE] [+-]? DIGIT+ )?
-NAME     ::= START ( START | DIGIT )*   /* not 'inf' or 'undefined'; a trailing '_t' is split off as TAG, repeatedly */
+NAME     ::= START ( START | DIGIT )*  /* maximal name before trailing `_t` tags are split; not `inf` or `undefined` */
 START    ::= [a-zA-Z_] | LETTER
 LETTER   ::= [#xC0-#xD6] | [#xD8-#xF6] | [#xF8-#x24F] | [#x391-#x3A9] | [#x3B1-#x3C9] | [#x410-#x44F]
              /* Latin-1 and Latin Extended letters, Greek, Cyrillic; may widen to UAX #31 XID_Start */
 DIGIT    ::= [0-9]
-TAG      ::= '_t'
-COMMENT  ::= '//' [^#xA]*               /* provisional */
+TAG      ::= '_t' | 'ₜ'            /* `_t` is split repeatedly from a name's end; bare `_t` is also a tag */
+superscript-power ::= superscript-digit+ | '⁻' superscript-digit+
+superscript-digit ::= '⁰' | '¹' | '²' | '³' | '⁴' | '⁵' | '⁶' | '⁷' | '⁸' | '⁹'
+COMMENT  ::= '//' [^#xA]*           /* provisional */
+
+/* Every `ₜ` is a TAG, even between name characters. `_t` inside a name is retained
+   unless it is a trailing suffix: `max_temp` is one NAME, `x_t_t` is NAME plus two
+   TAGs, and bare `_t` is one TAG. The superscript form is lexed as `^` followed by
+   its signed decimal exponent. */

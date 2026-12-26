@@ -1,0 +1,25 @@
+// Forward Euler and midpoint streams. The final ordinary input is the explicit
+// position at which the within-step value is requested. The tagged inputs are
+// anchors used for the numerical step.
+
+euler(f, y, aₜ, h, x) {
+    [aₜ ⇒ aₜ + hₜ] : y + (x - a)*f(aₜ, y),
+    [aₜ + hₜ ⇒] : euler(
+        f,
+        y + h*f(aₜ, y),
+        (a + h)ₜ,
+        h,
+        x
+    ),
+}
+
+midpoint(f, y, aₜ, h, x) {
+    [aₜ ⇒ aₜ + hₜ] : y + (x - a)*f(a + h/2ₜ, y + h*f(aₜ, y)/2),
+    [aₜ + hₜ ⇒] : midpoint(
+        f,
+        y + h*f(a + h/2ₜ, y + h*f(aₜ, y)/2),
+        (a + h)ₜ,
+        h,
+        x
+    ),
+}

@@ -10,21 +10,34 @@
 // machine is at instruction 1 with A = B = k. At instruction 3, A is at
 // least 2, so the jump to HALT is never taken.
 //
-// The next five streams are README VIII.I verbatim.
+// Each state stream starts at an explicit anchor. Shifting that anchor
+// forward by one reads the previous state at the current coordinate.
 
 q() {
-    [⇒] : 1,
-    [1ₜ ⇒] : Q,
+    [⇒] : state_q(0ₜ),
 }
 
 a() {
-    [⇒] : 0,
-    [1ₜ ⇒] : a(t - 1ₜ) + ΔA,
+    [⇒] : state_a(0ₜ),
 }
 
 b() {
+    [⇒] : state_b(0ₜ),
+}
+
+state_q(xₜ) {
+    [⇒] : 1,
+    [xₜ + 1ₜ ⇒] : Q(xₜ),
+}
+
+state_a(xₜ) {
     [⇒] : 0,
-    [1ₜ ⇒] : b(t - 1ₜ) + ΔB,
+    [xₜ + 1ₜ ⇒] : state_a(xₜ + 1ₜ) + ΔA(xₜ),
+}
+
+state_b(xₜ) {
+    [⇒] : 0,
+    [xₜ + 1ₜ ⇒] : state_b(xₜ + 1ₜ) + ΔB(xₜ),
 }
 
 gap_at_h() {
@@ -32,7 +45,7 @@ gap_at_h() {
 }
 
 probe() {
-    [⇒] : gap_at_h(q(t)ₜ),
+    [⇒] : gap_at_h(qₜ),
 }
 
 // zero, from README V.B.
@@ -42,43 +55,61 @@ zero() {
     [0ₜ] : 1,
 }
 
-// is_i and z_r, as README VIII.I defines them. z_r is written once per
-// counter, as zA and zB.
+// Instruction and zero tests read the previous state via shifted anchors.
 
-is(i) {
-    [⇒] : zero((q(t - 1ₜ) - i)ₜ),
+is(i, xₜ) {
+    [⇒] : zero((state_q(xₜ + 1ₜ) - i)ₜ),
 }
 
-zA() {
-    [⇒] : zero(a(t - 1ₜ)ₜ),
+zA(xₜ) {
+    [⇒] : zero(state_a(xₜ + 1ₜ)ₜ),
 }
 
-zB() {
-    [⇒] : zero(b(t - 1ₜ)ₜ),
+zB(xₜ) {
+    [⇒] : zero(state_b(xₜ + 1ₜ)ₜ),
 }
 
 // This machine, written with the table of README VIII.I.
 
 h: 5
 
-Q: is(1)·2 + is(2)·3 + is(3)·(zA·5 + (1 - zA)·4) + is(4)·1 + is(5)·5
+Q(xₜ) {
+    [⇒] : is(1, xₜ)·2 + is(2, xₜ)·3 + is(3, xₜ)·(zA(xₜ)·5 + (1 - zA(xₜ))·4) + is(4, xₜ)·1 + is(5, xₜ)·5,
+}
 
-ΔA: is(1) + is(2) - is(3)·(1 - zA)
+ΔA(xₜ) {
+    [⇒] : is(1, xₜ) + is(2, xₜ) - is(3, xₜ)·(1 - zA(xₜ)),
+}
 
-ΔB: is(4)
+ΔB(xₜ) {
+    [⇒] : is(4, xₜ),
+}
 
-// Not in the README: the same halting read as in two_counters_halts.isn.
+// Not in the README: the same halting reads as in two_counters_halts.isn.
+// halt_step is for nonnegative whole coordinates; halt_step_from(xₜ)
+// takes an explicit coordinate and is read at x.
 
 caught() {
     [⇒] : 0,
     [undefinedₜ] : 1,
 }
 
-halted: caught(probe(t)ₜ)
+halted: caught(probeₜ)
 
-halt_step: seek((t + 1 - halted)ₜ)
+ticks(xₜ, n) {
+    [xₜ ⇒] : n,
+    [xₜ + 1ₜ ⇒] : ticks(xₜ + 1ₜ, n + 1),
+}
 
-seek(xₜ) {
-    [⇒] : halt_step(t + 1ₜ),
-    [xₜ] : t,
+halt_step() {
+    [0ₜ ⇒] : seek(ticks(0ₜ, 0)ₜ, ticks(0ₜ, 0)),
+}
+
+halt_step_from(xₜ) {
+    [xₜ] : seek(xₜ, x),
+}
+
+seek(xₜ, n) {
+    [⇒] : seek(xₜ, n + 1),
+    [xₜ + (1 - halted(nₜ))ₜ] : n,
 }

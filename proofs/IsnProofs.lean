@@ -1,10 +1,12 @@
 import IsnProofs.Defs
 import IsnProofs.OneWinner
 import IsnProofs.Swap
+import IsnProofs.ParentCounterexample
 import IsnProofs.Containment
 import IsnProofs.Layers
 import IsnProofs.Hints
 import IsnProofs.Comparisons
 import IsnProofs.StaticChecks
 import IsnProofs.Termination
+import IsnProofs.MemoCounterexample
 import IsnProofs.TwoCounters

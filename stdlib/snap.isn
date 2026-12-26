@@ -1,0 +1,4 @@
+// Apply the caller-supplied grid using floor(x/q); for negative q, this rounds upward.
+snap(x, q) {
+    [=>] : floor(x / q) * q,
+}

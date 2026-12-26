@@ -1,0 +1,17 @@
+// Ordinary ISN stream helpers. Include these definitions in a program to use them;
+// library imports are not yet implemented.
+//
+// pulse marks exactly its anchor; an anchor at +inf never fires at a finite
+// coordinate. running samples f at a, a + 1, ... and has no value before a.
+// It supplies no values for missing samples. Infinite running anchors have no
+// specified general meaning.
+
+pulse(aₜ) {
+    [⇒] : 0,
+    [aₜ] : 1,
+}
+
+running(f, aₜ) {
+    [aₜ ⇒ aₜ + 1ₜ] : f(aₜ),
+    [aₜ + 1ₜ ⇒] : f(aₜ) + running(f, aₜ + 1ₜ),
+}

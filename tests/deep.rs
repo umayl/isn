@@ -17,6 +17,7 @@ fn read(source: &str, query: String) -> String {
             at: Some("0".into()),
             budget: None,
             outline: false,
+            ..Request::default()
         };
         let r = respond(&req);
         assert!(
@@ -116,7 +117,7 @@ fn deep_calls_read() {
 #[test]
 fn a_deep_value_in_the_source_reads() {
     let src = format!(
-        "f() {{\n    [=>] : {}t{} + {},\n}}\n",
+        "t: 0\nf() {{\n    [=>] : {}t{} + {},\n}}\n",
         "(".repeat(N),
         ")".repeat(N),
         chain("1", " + 1", N)

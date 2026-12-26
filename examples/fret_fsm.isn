@@ -57,13 +57,13 @@ implies(p, q) {
 // always: r holds at every tick.
 always(r) {
     [⇒] : 0,
-    [0ₜ ⇒] : not(r(t)),
+    [0ₜ ⇒] : not(r),
 }
 
 // for n ticks: r holds at every tick from 0 to n.
 for_ticks(r, nₜ) {
     [⇒] : 0,
-    [0ₜ ⇒ nₜ] : not(r(t)),
+    [0ₜ ⇒ nₜ] : not(r),
 }
 
 // within n ticks: r holds at some tick from 0 to n. Broken at each tick from
@@ -88,7 +88,7 @@ sen_fault_state: 2
 // FSM-001: FSM shall always satisfy
 //   (limits & !standby & !apfail & supported) => pullup
 fsm_001_condition() {
-    [⇒] : implies(limits(t)·not(standby(t))·not(apfail(t))·supported(t), pullup(t)),
+    [⇒] : implies(limits·not(standby)·not(apfail)·supported, pullup),
 }
 
 fsm_001: always(fsm_001_condition)
@@ -96,7 +96,7 @@ fsm_001: always(fsm_001_condition)
 // FSM-002: FSM shall always satisfy
 //   (standby & state = ap_transition_state) => STATE = ap_standby_state
 fsm_002_condition() {
-    [⇒] : implies(standby(t)·eq(state(t), ap_transition_state), eq(STATE(t), ap_standby_state)),
+    [⇒] : implies(standby·eq(state, ap_transition_state), eq(STATE, ap_standby_state)),
 }
 
 fsm_002: always(fsm_002_condition)
@@ -104,7 +104,7 @@ fsm_002: always(fsm_002_condition)
 // FSM-003: FSM shall always satisfy
 //   (state = ap_transition_state & good & supported) => STATE = ap_nominal_state
 fsm_003_condition() {
-    [⇒] : implies(eq(state(t), ap_transition_state)·good(t)·supported(t), eq(STATE(t), ap_nominal_state)),
+    [⇒] : implies(eq(state, ap_transition_state)·good·supported, eq(STATE, ap_nominal_state)),
 }
 
 fsm_003: always(fsm_003_condition)
@@ -112,7 +112,7 @@ fsm_003: always(fsm_003_condition)
 // FSM-004: FSM shall always satisfy
 //   (! good & state = ap_nominal_state) => STATE = ap_maneuver_state
 fsm_004_condition() {
-    [⇒] : implies(not(good(t))·eq(state(t), ap_nominal_state), eq(STATE(t), ap_maneuver_state)),
+    [⇒] : implies(not(good)·eq(state, ap_nominal_state), eq(STATE, ap_maneuver_state)),
 }
 
 fsm_004: always(fsm_004_condition)
@@ -120,7 +120,7 @@ fsm_004: always(fsm_004_condition)
 // FSM-005: FSM shall always satisfy
 //   (state=ap_nominal_state & standby) => STATE = ap_standby_state
 fsm_005_condition() {
-    [⇒] : implies(eq(state(t), ap_nominal_state)·standby(t), eq(STATE(t), ap_standby_state)),
+    [⇒] : implies(eq(state, ap_nominal_state)·standby, eq(STATE, ap_standby_state)),
 }
 
 fsm_005: always(fsm_005_condition)
@@ -128,7 +128,7 @@ fsm_005: always(fsm_005_condition)
 // FSM-006: FSM shall for 5 ticks satisfy
 //   (state = ap_maneuver_state & standby & good) => STATE = ap_standby_state
 fsm_006_condition() {
-    [⇒] : implies(eq(state(t), ap_maneuver_state)·standby(t)·good(t), eq(STATE(t), ap_standby_state)),
+    [⇒] : implies(eq(state, ap_maneuver_state)·standby·good, eq(STATE, ap_standby_state)),
 }
 
 fsm_006: for_ticks(fsm_006_condition, 5ₜ)
@@ -136,7 +136,7 @@ fsm_006: for_ticks(fsm_006_condition, 5ₜ)
 // FSM-007: FSM shall within 5 ticks satisfy
 //   (state = ap_maneuver_state & supported & good) => STATE = ap_transition_state
 fsm_007_condition() {
-    [⇒] : implies(eq(state(t), ap_maneuver_state)·supported(t)·good(t), eq(STATE(t), ap_transition_state)),
+    [⇒] : implies(eq(state, ap_maneuver_state)·supported·good, eq(STATE, ap_transition_state)),
 }
 
 fsm_007: within_ticks(fsm_007_condition, 5ₜ)
@@ -144,7 +144,7 @@ fsm_007: within_ticks(fsm_007_condition, 5ₜ)
 // FSM-008: FSM shall always satisfy
 //   (state = ap_standby_state & !standby) => STATE = ap_transition_state
 fsm_008_condition() {
-    [⇒] : implies(eq(state(t), ap_standby_state)·not(standby(t)), eq(STATE(t), ap_transition_state)),
+    [⇒] : implies(eq(state, ap_standby_state)·not(standby), eq(STATE, ap_transition_state)),
 }
 
 fsm_008: always(fsm_008_condition)
@@ -152,7 +152,7 @@ fsm_008: always(fsm_008_condition)
 // FSM-009: FSM shall always satisfy
 //   (state = ap_standby_state & apfail ) => STATE = ap_maneuver_state
 fsm_009_condition() {
-    [⇒] : implies(eq(state(t), ap_standby_state)·apfail(t), eq(STATE(t), ap_maneuver_state)),
+    [⇒] : implies(eq(state, ap_standby_state)·apfail, eq(STATE, ap_maneuver_state)),
 }
 
 fsm_009: always(fsm_009_condition)
@@ -160,7 +160,7 @@ fsm_009: always(fsm_009_condition)
 // FSM-010: FSM shall always satisfy
 //   (senstate = sen_nominal_state & limits) => SENSTATE = sen_fault_state
 fsm_010_condition() {
-    [⇒] : implies(eq(senstate(t), sen_nominal_state)·limits(t), eq(SENSTATE(t), sen_fault_state)),
+    [⇒] : implies(eq(senstate, sen_nominal_state)·limits, eq(SENSTATE, sen_fault_state)),
 }
 
 fsm_010: always(fsm_010_condition)
@@ -168,7 +168,7 @@ fsm_010: always(fsm_010_condition)
 // FSM-011: FSM shall always satisfy
 //   (senstate = sen_nominal_state & !request) => SENSTATE = sen_transition_state
 fsm_011_condition() {
-    [⇒] : implies(eq(senstate(t), sen_nominal_state)·not(request(t)), eq(SENSTATE(t), sen_transition_state)),
+    [⇒] : implies(eq(senstate, sen_nominal_state)·not(request), eq(SENSTATE, sen_transition_state)),
 }
 
 fsm_011: always(fsm_011_condition)
@@ -176,7 +176,7 @@ fsm_011: always(fsm_011_condition)
 // FSM-012: FSM shall always satisfy
 //   (senstate = sen_fault_state & !request & !limits) => SENSTATE = sen_transition_state
 fsm_012_condition() {
-    [⇒] : implies(eq(senstate(t), sen_fault_state)·not(request(t))·not(limits(t)), eq(SENSTATE(t), sen_transition_state)),
+    [⇒] : implies(eq(senstate, sen_fault_state)·not(request)·not(limits), eq(SENSTATE, sen_transition_state)),
 }
 
 fsm_012: always(fsm_012_condition)
@@ -184,7 +184,7 @@ fsm_012: always(fsm_012_condition)
 // FSM-013: FSM shall always satisfy
 //   (senstate = sen_transition_state & request) => SENSTATE = sen_nominal_state
 fsm_013_condition() {
-    [⇒] : implies(eq(senstate(t), sen_transition_state)·request(t), eq(SENSTATE(t), sen_nominal_state)),
+    [⇒] : implies(eq(senstate, sen_transition_state)·request, eq(SENSTATE, sen_nominal_state)),
 }
 
 fsm_013: always(fsm_013_condition)
