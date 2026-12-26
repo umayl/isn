@@ -1,5 +1,6 @@
+use isn::api::{Coordinate, Model, Reading, Value};
 use isn::ast::{BinOp, Entry, ExprKind, Item};
-use isn::lex::{Tok, lex};
+use isn::lex::{lex, Tok};
 use isn::parse::{parse, parse_value};
 
 #[test]
@@ -87,4 +88,76 @@ fn layout_ends_bindings_but_not_values_inside_brackets() {
     assert!(block_entry_call.diags.is_empty(), "{:?}", block_entry_call.diags);
     let Item::Stream(stream) = &block_entry_call.file.items[0] else { panic!() };
     assert!(matches!(&stream.body.entries[0], Entry::Call { .. }));
+}
+
+#[test]
+fn parameterized_bindings_accept_multiline_tagged_inputs() {
+    let parsed = parse(
+        "f(\n    x_t, // anchor input\n    // comments and newlines are allowed between inputs\n    y,\n): x + y\n",
+    );
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let Item::Stream(stream) = &parsed.file.items[0] else {
+        panic!()
+    };
+    assert_eq!(stream.params.len(), 2);
+    assert_eq!(stream.params[0].name.name, "x");
+    assert!(stream.params[0].is_anchor());
+    assert_eq!(stream.params[1].name.name, "y");
+    assert!(!stream.params[1].is_anchor());
+}
+
+#[test]
+fn parameterized_binding_reads_like_its_block_form() {
+    let read = |source: &str| {
+        let model = Model::compile(source);
+        assert!(
+            model.diagnostics().is_empty(),
+            "{:?}",
+            model.diagnostics()
+        );
+        let query = model.query("f(7)").unwrap();
+        match query.read(&Coordinate::integer(0), None) {
+            Reading::Value {
+                value: Value::Number(number),
+                ..
+            } => number.key,
+            other => panic!("expected a numeric reading, got {other:?}"),
+        }
+    };
+
+    let shorthand = read("f(x): x\n");
+    let block = read("f(x) { [⇒] : x, }\n");
+    assert_eq!(shorthand, "7");
+    assert_eq!(shorthand, block);
+}
+
+#[test]
+fn multiline_nested_binding_rhs_stops_before_the_next_definition() {
+    let parsed = parse(
+        "result: {\n    nested: {\n        value: 1,\n    },\n    called: identity(\n        2,\n    ),\n}\nafter: 3\n",
+    );
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    assert_eq!(parsed.file.items.len(), 2);
+    let Item::Binding(result) = &parsed.file.items[0] else {
+        panic!()
+    };
+    assert_eq!(result.name.name, "result");
+    assert!(matches!(result.value.kind, ExprKind::Block(_)));
+    let Item::Binding(after) = &parsed.file.items[1] else {
+        panic!()
+    };
+    assert_eq!(after.name.name, "after");
+}
+
+#[test]
+fn block_values_reject_parameterized_declarations() {
+    let parsed = parse("outer: {\n    inner(x): x,\n}\n");
+    assert!(
+        parsed
+            .diags
+            .iter()
+            .any(|diagnostic| diagnostic.message == "expected `,` or `}`, found `:`"),
+        "{:?}",
+        parsed.diags
+    );
 }
