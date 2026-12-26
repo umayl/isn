@@ -450,7 +450,7 @@ fn iii_d_4_chains_that_run_forever() {
 
 #[test]
 fn iii_d_5_accumulation() {
-    let drop = block("g: 9.8", "bounce(");
+    let drop = include_str!("../examples/bounce.isn").replace("\r\n", "\n");
     for (at, expected) in [
         ("0.5", "3.675"),
         ("1.5", "1.225"),
@@ -569,7 +569,7 @@ fn vii_c_a_value_is_a_scope_over_every_coordinate() {
 
 #[test]
 fn vii_g_errors_before_any_read() {
-    let bounce = "bounce(x_t, v) {\n    [x_t => x_t + (2v/g)_t] : v*(t - x) - g*(t - x)^2/2,\n}\n";
+    let bounce = "bounce(x_t, v, position) {\n    [x_t => x_t + (2v/g)_t] : v*(position - x) - g*(position - x)^2/2,\n}\n";
     assert_eq!(checked("bounce.isn", bounce), text_block("error: `2v` is not a product", ""));
     let rate = "rate() {\n    [=>] : a/2v,\n}\n";
     assert_eq!(checked("rate.isn", rate), text_block("error: `a/2v` can be read two ways", ""));
@@ -710,4 +710,12 @@ fn ii_f_floor_native() {
     check("", "floor(sqrt(4))", &[("0", "≈2")]);
     check("", "floor(inf)", &[("0", "∞")]);
     check("", "floor(-inf)", &[("0", "-∞")]);
+}
+
+#[test]
+fn iii_d_5_bounce_example_matches_readme() {
+    assert_eq!(
+        include_str!("../examples/bounce.isn").replace("\r\n", "\n"),
+        block("g: 9.8", "bounce(")
+    );
 }

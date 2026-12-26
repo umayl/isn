@@ -1,0 +1,12 @@
+g: 9.8
+
+drop(position) {
+    [0ₜ ⇒ 1ₜ] : 4.9 - g·position²/2,
+    [1ₜ ⇒] : bounce(1ₜ, 4.9, position),
+    [3ₜ ⇒] : 0,
+}
+
+bounce(xₜ, v, position) {
+    [xₜ ⇒ xₜ + (2·v/g)ₜ] : v·(position - x) - g·(position - x)²/2,
+    [xₜ + (2·v/g)ₜ ⇒] : bounce(xₜ + (2·v/g)ₜ, v/2, position),
+}

@@ -116,7 +116,7 @@ signal() {
     [3ₜ] : 2,
 }
 ```
-<sub>Tested by [`ii_b_signal`](tests/readme.rs#L212-L215) · [`xi_a_the_toolchain`](tests/readme.rs#L637-L668)</sub>
+<sub>Tested by [`ii_b_signal`](tests/readme.rs#L212-L215) · [`xi_a_the_toolchain`](tests/readme.rs#L646-L677)</sub>
 
 `signal` reads 0 before 0, 1 from 0 to 5, 2 at exactly 3, and 0 again after 5.
 
@@ -673,7 +673,11 @@ bounce(xₜ, v, position) {
 Read `drop(c)` at *c*. Each bounce lasts half as long as the one before,
 so the bounces accumulate at 3. The last scope makes the ball rest from
 3 onward. Without it, a read at 3 must pass infinitely many bounces and
-remains unfinished when the budget runs out.
+remains unfinished when the budget runs out. The runnable source is
+[`examples/bounce.isn`](examples/bounce.isn): `position` is passed explicitly
+through each bounce; bare `t` does not mean the coordinate being read.
+
+<sub>Tested by [`iii_d_5_accumulation`](tests/readme.rs#L452-L468) · [`iii_d_5_bounce_example_matches_readme`](tests/readme.rs#L716-L721)</sub>
 
 <sub>[← II. Primitives](#ii-primitives) · [↑ contents](#contents) · [IV. Free names and units →](#iv-free-names-and-units)</sub>
 
@@ -1221,7 +1225,7 @@ Every diagnostic follows one policy, and every one names a line and offers a fix
 error: `2v` is not a product in the language
  --> bounce.isn:2:20
   |
-2 |     [x_t => x_t + (2v/g)_t] : v*(t - x) - g*(t - x)^2/2,
+2 |     [x_t => x_t + (2v/g)_t] : v*(position - x) - g*(position - x)^2/2,
   |                    ^^ a number followed by a name
   |
   = note: juxtaposition belongs to the notation, not the language
@@ -1238,7 +1242,7 @@ error: `a/2v` can be read two ways
   |
   = help: write `a/(2*v)` or `(a/2)*v`
 ```
-<sub>Tested by [`vii_g_errors_before_any_read`](tests/readme.rs#L571-L577) · [`xi_a_the_toolchain`](tests/readme.rs#L637-L668)</sub>
+<sub>Tested by [`vii_g_errors_before_any_read`](tests/readme.rs#L571-L577) · [`xi_a_the_toolchain`](tests/readme.rs#L646-L677)</sub>
 
 ```text
 error: `a` is defined twice
@@ -1808,7 +1812,7 @@ usage: isn check FILE
        isn lsp
        isn --help | --version
 ```
-<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L637-L668)</sub>
+<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L646-L677)</sub>
 
 | Command | Does | Exits with |
 | --- | --- | --- |
@@ -1831,7 +1835,7 @@ A request holds a program, a value to read and a coordinate to read it at. Here 
 ```json
 {"source": "signal() {\n    [⇒] : 0,\n    [0ₜ ⇒ 5ₜ] : 1,\n    [3ₜ] : 2,\n}\n", "query": "signal", "at": "3"}
 ```
-<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L637-L668)</sub>
+<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L646-L677)</sub>
 
 ```json
 {
@@ -1845,7 +1849,7 @@ A request holds a program, a value to read and a coordinate to read it at. Here 
   "display": "2"
 }
 ```
-<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L637-L668)</sub>
+<sub>Tested by [`xi_a_the_toolchain`](tests/readme.rs#L646-L677)</sub>
 
 The reading is 2, and `from` is its provenance: line 4, the point `[3ₜ] : 2`. A host draws, checks or links back to the source from this alone. [docs/json.md](docs/json.md) specifies every field, every kind of reading and value, the optional `budget` and `outline`, and the Rust API beneath the JSON. `diagnostics` includes errors and warnings ([VII.G](#viig-diagnostics)).
 
