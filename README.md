@@ -1790,9 +1790,9 @@ flowchart LR
 | Project | Holds | Builds on | State |
 | --- | --- | --- | --- |
 | `umayl/isn`, this one | the specification, [grammar](isn.ebnf), reference implementation in Rust, and proofs | nothing | **built:** parser, desugarer, reader, `isn check`, `isn read`, `isn json`, `isn lsp`, likely-typo warnings<br>**planned:** other warnings, hints and info; the queries of [VII.F](#viif-queries) |
-| `umayl/visn` | views written in ISN's own syntax | `isn` | **built:** the vocabulary of keys and marks, `visn scene` and the scene format, tested on every example in its documentation<br>**planned:** edits on the drawing that flow back to the text, the built-in views Lanes and Orbit, and drags that write back through known inverses |
-| `umayl/isn-workbench` | an editor and inspector: Flutter over the Rust core | `isn`, `visn` | planned |
-| `umayl/vscode-isn` | the Visual Studio Code extension: highlighting first, then a language server | `isn` | **built:** the TextMate grammar and highlighting, tested on every program in this document<br>**planned:** semantic tokens and hovers from the core, then `isn lsp` over the same boundary as `isn json` |
+| `umayl/visn` | views written in ISN's own syntax | `isn` | **built:** the vocabulary of keys and marks, `visn scene`, the scene format, and the Lanes and Orbit views, tested on examples in its documentation<br>**planned:** edits on the drawing that flow back to the text and drags that write back through known inverses |
+| `umayl/isn-workbench` | an editor and inspector: Flutter over the Rust core | `isn`, `visn` | in progress; currently pinned to an earlier core |
+| `umayl/vscode-isn` | the Visual Studio Code extension: highlighting first, then a language server | `isn` | **built:** the TextMate grammar and highlighting, tested on every program in this document<br>**planned:** integrating the core's semantic tokens, hovers and `isn lsp` |
 | isn-lang.org (in progress) | the site, drafted in `umayl/isn-website`, with the workbench's web build planned at `isn-lang.org/workbench` and VISN at `isn-lang.org/visn` | `isn` | in progress |
 
 The [roadmap](ROADMAP.md) lists every task, the test that closes it and what is done. An item is checked only when it is implemented and a test reproduces it.
@@ -1812,13 +1812,15 @@ usage: isn check FILE
 
 | Command | Does | Exits with |
 | --- | --- | --- |
-| `isn check FILE` | prints every error found before a read, in the format of [VII.G](#viig-diagnostics) | 0 with none, 1 with some, 2 if the file cannot be read |
-| `isn read FILE EXPR --at T [--budget N] [--bind NAME=VALUE]` | reads `EXPR` at `T` and prints the reading with source or binding provenance where available; `--bind` supplies free names and cannot replace definitions; `--budget` sets a nonnegative step limit independently for evaluating `T` and reading `EXPR` | 0 with a non-error reading, including unfinished; 1 with diagnostics or an error anywhere in the reading, including a case or block field; 2 for an invalid command or unreadable file |
+| `isn check FILE` | prints diagnostics found before a read, in the format of [VII.G](#viig-diagnostics) | 0 without errors, 1 with errors, 2 if the file cannot be read |
+| `isn read FILE EXPR --at T [--budget N] [--bind NAME=VALUE]` | reads `EXPR` at `T` and prints the reading with source or binding provenance where available; `--bind` supplies free names and cannot replace definitions; `--budget` sets a nonnegative step limit independently for evaluating `T` and reading `EXPR` | 0 with a non-error reading, including unfinished; 1 with an error diagnostic or an error anywhere in the reading, including a case or block field; 2 for an invalid command or unreadable file |
 | `isn json < REQUEST` | answers one JSON request on standard input with one JSON response on standard output | 0 whenever it answers, even with errors; 2 if the request cannot be read |
 | `isn lsp` | serves editor requests over standard input and output ([setup](docs/lsp.md)) | 0 after shutdown and exit; 1 on an unclean exit or transport error |
 | `isn --help`, `isn --version` | prints the usage above, or the version | 0 |
 
 An error inside one branch of `cases`, or one keyed field of a block, still makes the read fail with status 1. *Unfinished* is different: it is a reading outcome, not an error, so it has status 0.
+
+**Compatibility with the earlier reader.** Compared with commit `4308f70`, four language changes can alter or reject existing programs: bare `t` no longer means the read coordinate; bare `progress` no longer computes scope progress; arrows in values are errors instead of interpolation; and `floor` is now a native rather than a free call. Pass position explicitly and write interpolation as arithmetic. Public Rust structs gained fields, so existing struct literals may also need updates; additive JSON fields can affect strict consumers. The revised exact-to-float conversion may change results for extreme rationals. This is not an exhaustive compatibility guarantee.
 
 The CLI does not yet print the dependency tree behind a composite expression: for example, `speed + 1` can read a bound `speed` without showing that binding as provenance.
 
