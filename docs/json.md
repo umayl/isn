@@ -455,7 +455,7 @@ A reading has a `kind`: one of the six outcomes of README VII.D, or one of two r
 
 ```json
 {
-  "source": "sensor() {\n    [⇒] : 20 + 2·t,\n    [3ₜ ⇒ 4ₜ] : undefined,\n}\n",
+  "source": "sensor() {\n    [⇒] : 24,\n    [3ₜ ⇒ 4ₜ] : undefined,\n    [5ₜ ⇒] : 30,\n}\n",
   "query": "sensor",
   "at": "3"
 }
@@ -467,7 +467,7 @@ A reading has a `kind`: one of the six outcomes of README VII.D, or one of two r
   "diagnostics": [],
   "reading": {
     "kind": "undefined",
-    "from": {"in": "source", "start": 56, "end": 65, "line": 3, "col": 17, "end_line": 3, "end_col": 26}
+    "from": {"in": "source", "start": 49, "end": 58, "line": 3, "col": 17, "end_line": 3, "end_col": 26}
   },
   "display": "undefined"
 }
